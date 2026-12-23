@@ -1,0 +1,74 @@
+# CoAnyModel 0.3.2
+
+**English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
+
+CoAnyModel is a macOS Codex plugin for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or let Codex route long inputs and batch work. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
+
+![CoAnyModel routing dashboard with a simulated model](docs/en.png)
+
+## Install
+
+You need macOS, the Codex CLI, a client with local plugin support and Python 3.9+ at `/usr/bin/python3`.
+
+```sh
+git clone https://github.com/AkaseToshiyuki/CoAnyModel.git
+cd CoAnyModel
+bash Install.command
+bash Console.command
+```
+
+Alternatively, [download the ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip), extract it to a permanent folder and run the last two commands there. The installer registers a local marketplace, installs the plugin and sets approval mode to `prompt` for the three outbound worker tools. Keep the folder in place.
+
+Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your work and fully quit and reopen the desktop app. **Console.command** opens the standalone editor directly. The language button in the top right switches between English and Chinese. Both views remember your choice locally.
+
+## Connect a model
+
+1. Choose **Models & roles → Manage models & keys**. In the local editor choose **Add model**.
+2. Choose DeepSeek, Qwen, Kimi, OpenRouter, local vLLM or a custom base URL. Include the version path when needed, for example `http://127.0.0.1:8000/v1`. Enter the API key. Unauthenticated loopback endpoints can leave it blank.
+3. The editor requests `GET /models` from that base URL. Select a model or enter its ID manually. It reads the name, context window, output limit and reasoning levels when available. You can fill in missing context lengths or refresh existing entries with **Edit → Detect again**. Discovery sends no inference request.
+4. Save the model. Refresh the sidebar and assign roles. In manual mode the first model is assigned to all four roles.
+
+**Reasoning effort** defaults to the provider setting and adds no extra parameter. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
+
+**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess requests return a busy error before dispatch. The daily cap defaults to 30 calls. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
+
+## Use it in Codex
+
+- **Manual** keeps unassigned tasks in Codex unless you explicitly delegate. Fixed stage assignments apply in either mode.
+- **Economy** routes batch tasks and longer inputs to configured role models. Short tasks and complex decisions stay in Codex by default. The routing preview uses local metadata.
+- Review and trust the plugin’s optional **UserPromptSubmit** hook in Codex to provide routing hints automatically. You can also ask for CoAnyModel directly. This plugin cannot enforce routing outside its own tools or replace native Codex subagents.
+
+Try a local preview first.
+
+> Use CoAnyModel to preview log analysis and verification for 12,000 shareable characters. Do not run inference.
+
+For a real request, replace `local1` with your alias. Your provider may charge for inference.
+
+> Ask CoAnyModel’s local1 to propose three edge cases for this public function. Return only inputs and expected outputs. I will supply the function below.
+
+## Data and limits
+
+Keys are stored as owner-only plain text files in `~/.config/codex-model-workers/keys/`. The local editor binds to loopback and closes after 15 idle minutes. Use HTTPS for remote services. Do not paste keys into chat. Only send materials you may share with the selected provider.
+
+For long inputs, stage UTF-8 text files in `~/.config/codex-model-workers/inbox/<alias>/` and ask Codex to send named files via `inputs`. The plugin supports up to eight files, 480,000 bytes each, within a total 120,000-character conversation limit. The provider's token window also applies. The plugin does not tokenize or automatically split requests.
+
+Usage records contain local call metadata and reported token counts. External token totals cannot measure Codex quota savings. Review external suggestions and verify changes locally.
+
+## Update, test and remove
+
+For a Git checkout, run `git pull --ff-only` and then `bash Install.command`. Reopen the client to pick up the new MCP service.
+
+The test suites use a mock loopback provider and temporary home directories. The second also exercises the Codex app server.
+
+```sh
+/usr/bin/python3 -B tests/test_workers.py
+/usr/bin/python3 -B tests/test_workers.py --codex
+```
+
+To uninstall, run `codex plugin remove coanymodel@coanymodel-local` and `codex plugin marketplace remove coanymodel-local`. Local settings and keys remain in the configuration directory.
+
+## Credits and license
+
+The dispatch, wait and follow-up workflow was inspired by [DSH Subagent Bridge](https://github.com/limbo1996/dsh-subagent-bridge). The runtime uses the Python standard library.
+
+Source available under [MITNC-1.0](LICENSE), based on [the-shop/mitnc](https://github.com/the-shop/mitnc). This license includes restrictions concerning Anthropic. Its custom SPDX identifier is `LicenseRef-MITNC-1.0`.

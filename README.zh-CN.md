@@ -1,0 +1,119 @@
+# CoAnyModel 0.3.2
+
+在 Mac 上通过 Codex 插件调用 OpenAI Chat Completions 兼容模型。Codex 负责规划、验证、改文件和运行命令。外部模型处理指定文本，可生成审查意见、测试、补丁或摘要。无需 DSH。插件不会替换 Codex 原生子代理或修改主模型。
+
+**简体中文** · [English](README.md)　｜　[MITNC-1.0](LICENSE)
+
+![CoAnyModel 深色分工控制台，使用模拟模型](docs/zh.png)
+
+## 快速安装
+
+需要 macOS、Codex CLI、支持本机插件的 Codex 客户端和 Python 3.9 或更新版本的 /usr/bin/python3。
+
+```sh
+git clone https://github.com/AkaseToshiyuki/CoAnyModel.git
+cd CoAnyModel
+bash Install.command
+bash Console.command
+```
+
+也可以[下载 ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip)，解压到固定目录并在该目录执行后两行命令。安装器会注册本地插件市场，安装插件，并将三个外发工具的审批模式设为 prompt。保留安装目录。升级时在该目录运行 `git pull --ff-only`，再执行安装脚本。
+
+## 检测与调节模型
+
+1. 点击右上角 **中文 / English** 切换语言。首次使用跟随浏览器语言，选择后在本机保存。
+2. 在「模型与角色」选择「管理模型与密钥」，在本机控制台点击「添加模型」。选择供应商或输入 API Base URL，再填 Key。地址应包含所需的版本路径，例如 `http://127.0.0.1:8000/v1`，无需附加 `/chat/completions`。本机免鉴权服务可留空密钥。
+3. 控制台自动请求 `GET /models`，列出模型 ID、名称、上下文长度、最大输出和可用的思考档位。检测不发起推理。只显示后端提供的信息，缺项可手动填写模型 ID 和上下文长度。已保存的模型可在「编辑」中重新检测。手动模式下首次添加会分配给全部角色。
+4. 在模型卡片上调整思考强度和最大并发。选「模型默认」时不发送额外思考参数。未声明档位的兼容服务可能不接受手动指定的强度。接口报告的最大输出、单次输出上限和上下文长度分别显示。插件不会根据字符数精确推算 Token。
+5. 在「分配规则」中设置全局并发。全局和单个别名均可设 1–32，同一本机用户的多个会话共享限制。单个模型留空沿用全局上限。超额任务返回忙碌，按需稍后重试。
+
+## 打开设置
+
+- 在桌面端的插件目录里确认 CoAnyModel 已启用。插件声明了全局侧边栏与对话侧面板两个入口。可直接运行「在 Codex 中打开.command」。客户端未刷新时，先保存工作并重新启动应用。是否显示固定入口受客户端与工作区控制。
+- 应用内可调整模式、角色、分工与上限，预演并查看调用记录。点击「管理模型与密钥」会打开本机浏览器。密钥只在本机页面输入，配置完成后回到应用点「刷新」。
+- 也可直接双击「控制台.command」，或新建本地对话说「打开 CoAnyModel 设置」。独立控制台无需 Hook。为保留已有配置，沿用旧版 ~/.config/codex-model-workers/ 数据目录。
+- 入口遵循 [OpenAI Plugin Extensions](https://developers.openai.com/plugins/build/extensions) 及 [Global Entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint) 规范。侧边栏使用本地 MCP Apps 资源，不需要外部模型或模型密钥。
+
+若侧边栏无法显示，保存工作后按 ⌘Q 完全退出并重开桌面应用，或双击 Console.command 直接进入本机控制台。控制台空闲 15 分钟后关闭。终端用户也可以通过 Configure.command 配置模型。
+
+卸载时执行 `codex plugin remove coanymodel@coanymodel-local` 和 `codex plugin marketplace remove coanymodel-local`。本机配置和密钥会保留。
+
+## 设置分工
+
+进入「分配规则」选择模式，再为 11 个阶段分别设置跟随模式、固定 Codex 或固定外部模型。分工预演使用当前页面尚未保存的设置。修改后点保存。新增或移除模型会立即保存。
+
+- 手动分配为初始默认。跟随模式的阶段只有本轮明确指定才派发。固定规则在两种模式下都优先。
+- 智能节流由 Codex 识别阶段、任务量和授权范围，插件使用规则做本地决策。普通任务默认达到 4000 字符才考虑外派，批量任务可直接外派。短任务、复杂判断默认留给 Codex。没有可用的角色模型时，未固定的自动任务可由 Codex 处理。
+- 需求与架构、验证与验收、结论与交付默认固定 Codex。选择外部处理时，涉及本地操作的部分仍由 Codex 执行，外部模型只提供分析或草稿。
+- 固定外部阶段缺少可用模型、授权冲突、审批被拒或调用失败时，报告阻塞，不自动换模型。插件按提交的阶段与材料范围校验，不能强制接管绕开插件的原生回答。模型对任务阶段、工作量和敏感性的识别有误判可能。
+- 预演只使用元数据。实际外发必须带回模型别名、模型 ID、完整目标地址。插件在发送和追问前重新检查当前规则。角色默认模型用于智能分配。访问范围 restricted 禁止外发，staged 只适用于放行文件与简短指令，shareable 适用于已获准发送的文本。收件目录按别名隔离，模型换供应商时不要复用含旧材料的目录。
+- 全局默认最多并行 4 项。每日上限默认 30 次，按本机日期跨进程累计发起次数，设为 0 可暂停。取消、失败、超时及追问都可能计入。次数上限不能代替供应商账单上限。
+
+## 授权与自动触发
+
+1. 在 Codex 设置的 Hooks 页或 CLI 的 /hooks 中审阅并信任 CoAnyModel 的 UserPromptSubmit。它只读取本机配置，根据模式追加简短分工提示。它不读取提示词正文、不联网、不发起模型推理。未信任时可点名 CoAnyModel 手动触发。无模型或手动模式无固定外部规则时不追加上下文。
+2. 在当前对话权限中选择「帮我批准」。安装脚本只为此插件的 worker_spawn、worker_analyze、worker_followup 配置 prompt，审批人由当前 Codex 会话决定。没有打开交互审批的会话无法触发自动审查。工具审批针对外发动作，不会为模型答案背书。主代理仍需复核结果。
+3. 用 ChatGPT 账号登录时，符合条件的自动安全审查不占套餐额度。任务拆分、工具上下文、结果处理和验证仍会产生用量。第三方模型独立计费。参见 [自动审查](https://learn.chatgpt.com/docs/sandboxing/auto-review)、[用量说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) 和 [Hook 信任机制](https://learn.chatgpt.com/docs/hooks)。
+
+## 使用
+
+- 单项分析可说「用 CoAnyModel 的 ds 找出下面函数的三个边界条件，只返回失败输入和预期行为」。
+- 并行可说「用 CoAnyModel 分别让 reviewer 看逻辑、tester 列出最小回归测试。仅发送下面的代码片段，每份最多 400 字。由 Codex 本地验证」。
+- 大文件先在本机准备脱敏文本。例如使用 `mkdir -p ~/.config/codex-model-workers/inbox/local1`，将 build.log 放入其中。输入「用 CoAnyModel 的 local1 直接分析已放行的 build.log，使用 inputs，不要把全文读入主会话。只回传最早三个错误的行号、短引文和判断」。请核实该别名当前对应的模型和域名，尤其在重新分配角色或更换供应商之后。
+- 插件只按文件名读取所选别名收件目录中的指定 UTF-8 文件。限 txt、log、md、diff、patch、csv、tsv，最多 8 个，不接受子目录、符号链接、硬链接。单文件不超过 480000 字节。提示词、材料的 JSON 编码和历史合计上限 120000 字符。模型的实际上下文限制可能更小。文件内容会发送至选定供应商。没有自动脱敏。移出收件目录即可停止后续读取，已发出的材料无法靠移除文件撤回。
+- 不希望将未发表结果、原始实验记录或个人信息交给云服务时，保留在本机或只用你已核实的本机模型。外部输出视作建议，核对原始证据后再采用。
+
+## 配置
+
+配置在 ~/.config/codex-model-workers/models.json，权限为 0600。配置助手将密钥保存在同目录 keys/ 下的专用文件，权限为 0600，是明文文件，当前用户和以其权限运行的程序可以读取。可手动改用 key_env 指定环境变量名，移除 key_file 并确保启动 MCP 服务时继承了该变量。不要在配置中直接填密钥。模型别名和 URL 必须在本机配置，工具参数不接受任意 API 地址。
+
+```json
+{
+  "models": {
+    "local1": {"base_url":"http://127.0.0.1:8000/v1","model":"your-served-name"},
+    "ds": {"base_url":"https://api.deepseek.com","model":"your-model-id","key_file":"ds","timeout":120,"max_tokens":2048}
+  },
+  "routes":{"analyst":"local1","reviewer":"ds","coder":"ds","tester":"local1"}
+}
+```
+
+示例中的 model 请替换为服务实际 ID。固定规则优先于本次指定的 alias。每次只发给一个目标，失败时不自动重试或切换供应商。远程地址必须为 HTTPS，回环地址可使用 HTTP。仅支持 Bearer 鉴权或本机免密，无系统代理转发，不跟随重定向。默认用 max_tokens，需要时将 token_field 设为 max_completion_tokens。API 超时默认 120 秒，可设 1 到 600 秒。配置变化在下次调用读取。
+
+## 10 个任务工具和 4 个界面工具
+
+| 工具 | 行为 |
+|---|---|
+| dashboard | 打开 CoAnyModel 分工界面 |
+| coanymodel_preview | 本地预演分工 |
+| coanymodel_save | 保存规则、角色和限额 |
+| coanymodel_setup | 打开独立本机设置页 |
+| worker_route | 批量预演 1 至 16 个阶段，只传元数据 |
+| worker_usage | 查看最近 1 至 30 天的调用统计 |
+| worker_models | 离线列出别名、目标主机、角色和密钥配置情况，不验证额度 |
+| worker_analyze | 单项分析，等至多 35 秒。仍在运行时返回 ID |
+| worker_spawn | 异步派发，遵循全局和模型并发上限 |
+| worker_wait | 等待任一 ID 或翻页。seconds 最大 40。默认每项返回 1600 字符，offset 使用上页 next_offset，翻页不重复推理 |
+| worker_followup | 沿用同一模型和对话，重新提交历史，会再次计费 |
+| worker_list | 列出当前进程的任务 ID 和状态 |
+| worker_cancel | 停止本地请求，远端可能继续处理或收费 |
+| worker_close | 丢弃本进程里的已结束任务和历史 |
+
+最多保留 32 个会话，每个只保留最新结果供分页，单份最多 60000 字符。truncated 表示上游长度限制或本地截断，next_offset 只表示是否还有已保留的下一页。任务保存在 MCP 进程内存中，重启后消失。Codex 和外部供应商仍可能按各自设置保存请求或结果。本机 activity.sqlite3 记录别名、阶段、时间、状态、字符数和供应商报告的 Token 数，不记录任务原文或回答。新请求时清理超过 30 天的旧记录。usage 是供应商报告的单次调用量，无法据此计算 Codex 节省百分比。
+
+## 验证与参考
+
+在 macOS 本地以 Codex CLI 0.180.0-alpha.5 进行了隔离安装。下列两套测试各通过 17 项，覆盖清单、并行、追问隔离、重定向和限流、取消和超时、输入权限、结果截断、按模型隔离的文件、分页与单次分析、模式与分工冲突、用量上限、Hook 隐私和 MCP 应用入口。推理使用回环模拟服务。未实测真实模型、计费、模型质量或额度节省。带 --codex 的测试使用临时 HOME 与 CODEX_HOME 并启动本机 Codex App Server，未提交模型对话。
+
+```sh
+/usr/bin/python3 -B tests/test_workers.py
+/usr/bin/python3 -B tests/test_workers.py --codex
+```
+
+参考 [OpenAI 插件打包规范](https://developers.openai.com/plugins/build/plugins)、[本地 stdio 服务](https://developers.openai.com/plugins/deploy/desktop-only)、[子代理配置](https://learn.chatgpt.com/docs/agent-configuration/subagents) 和 [Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)。本插件使用官方保留的兼容目录 .codex-plugin/plugin.json、.mcp.json 与 skills/，通过 .agents/plugins/marketplace.json 在本机分发，未提交公共目录。
+
+派发、等待和追问的设计受 [DSH Subagent Bridge](https://github.com/limbo1996/dsh-subagent-bridge) 启发。实现独立编写，无 DSH 或第三方 Python 包依赖。其他项目对照和适用场景见 [分工建议](ROUTING.md)。
+
+
+## 许可证
+
+本项目按 [MITNC-1.0](LICENSE) 公开源码，采用 [the-shop/mitnc](https://github.com/the-shop/mitnc) 的许可证模板。许可证包含针对 Anthropic 的限制。SPDX 自定义标识为 `LicenseRef-MITNC-1.0`。

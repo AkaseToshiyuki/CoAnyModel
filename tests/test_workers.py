@@ -1,0 +1,450 @@
+"""Offline integration tests. Add --codex to exercise the Codex app-server."""
+from pathlib import Path
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+BASE = Path(__file__).resolve().parents[1]
+SERVER = BASE / "plugins/coanymodel/scripts/server.py"
+sys.path.insert(0,str(SERVER.parent))
+import catalog
+import routing
+CODEX = "--codex" in sys.argv
+if CODEX:
+    sys.argv.remove("--codex")
+SECRET = "test-secret-for-loopback-ONLY"
+
+
+class Mock(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        self.server.paths.append(self.path)
+        if self.path=="/redirect/models":
+            self.send_response(302)
+            self.send_header("Location","/v1/models")
+            self.end_headers()
+            return
+        ok=self.path=="/v1/models" and self.headers.get("Authorization")=="Bearer "+SECRET
+        self.send_response(200 if ok else 401)
+        self.end_headers()
+        models=[{"id":"fast","context_window":1048576,"max_output_tokens":393216,
+                 "name":"Flash","effort":{"supported_levels":["low","high","max"],"default_level":"high"}},
+                {"id":"local","max_model_len":480000},{"id":"plain"},{"id":SECRET},
+                {"id":"provider/model","context_length":65536,"top_provider":{"max_completion_tokens":2048}},
+                {"id":"plain"},{"id":"invalid","context_length":True,"max_output_tokens":-1}]
+        self.wfile.write(json.dumps({"data":models}).encode() if ok else SECRET.encode())
+
+    def do_POST(self):
+        data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.received.append(data)
+        task = data["messages"][-1]["content"]
+        if task.startswith("parallel"):
+            self.server.barrier.wait(timeout=6)
+        if task.startswith("slow"):
+            time.sleep(3)
+        status = 200
+        if self.path != "/v1/chat/completions" or self.headers.get("Authorization") != "Bearer " + SECRET:
+            status = 401
+        if task == "rate":
+            status = 429
+        if task == "redirect":
+            status = 307
+        text = data["model"] + " " + task
+        result = {"model": data["model"], "choices": [{
+            "message": {"content":text, "reasoning_content":"NEVER_RETURN"},
+            "finish_reason":"length" if task=="limit" else "stop"}],
+            "usage":{"prompt_tokens":12, "completion_tokens":8, "total_tokens":20}}
+        self.send_response(status)
+        if status == 307:
+            self.send_header("Location","/other")
+        self.end_headers()
+        try:
+            self.wfile.write((json.dumps(result) if status == 200 else SECRET).encode())
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+
+class Integration(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        home = Path(cls.tmp.name)
+        ch = home / ".codex"
+        ch.mkdir()
+        env = dict(os.environ,HOME=str(home),CODEX_HOME=str(ch))
+        cls.http = http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
+        cls.http.received = []
+        cls.http.paths = []
+        cls.http.barrier = threading.Barrier(2)
+        threading.Thread(target=cls.http.serve_forever,daemon=True).start()
+        url = "http://127.0.0.1:%d/v1" % cls.http.server_port
+        cfg = home / ".config/codex-model-workers"
+        (cfg / "keys").mkdir(parents=True)
+        secret = cfg / "keys/demo"
+        secret.write_text(SECRET)
+        secret.chmod(0o600)
+        cls.path = cfg / "models.json"
+        models = {name:dict(model="mock-"+name,base_url=url,key_file="demo")
+                  for name in ("a","b","short")}
+        models["short"]["timeout"] = 1
+        models["b"]["token_field"] = "max_completion_tokens"
+        cls.path.write_text(json.dumps(dict(models=models,routes={"reviewer":"a","tester":"b"})))
+        cls.path.chmod(0o600)
+        if CODEX:
+            for args in (["marketplace","add",str(BASE)],["add","coanymodel@coanymodel-local"]):
+                subprocess.run(["codex","plugin",*args],cwd=home,env=env,check=True,
+                               stdout=subprocess.DEVNULL,timeout=15)
+            cmd = ["codex","app-server"]
+        else:
+            cmd = [sys.executable,"-I","-B",str(SERVER)]
+        cls.proc = subprocess.Popen(cmd,cwd=home,env=env,stdout=subprocess.PIPE,
+                                    stdin=subprocess.PIPE,text=True)
+        cls.seq = 0
+        init = {"clientInfo":{"name":"offline-test","version":"1.0"},"capabilities":{}}
+        if CODEX:
+            init["capabilities"]["experimentalApi"] = True
+        else:
+            init["protocolVersion"] = "2025-06-18"
+        cls.rpc("initialize",init)
+        cls.rpc("initialized" if CODEX else "notifications/initialized",{},True)
+        if CODEX:
+            cls.tid = cls.rpc("thread/start",{"cwd":str(home),"ephemeral":True})["thread"]["id"]
+            d = cls.rpc("mcpServerStatus/list",{"threadId":cls.tid})
+            target = next(x for x in d["data"] if x["name"]=="coanymodel")
+            assert target["pluginId"]=="coanymodel@coanymodel-local", target
+            assert len(target["tools"])==14, target.get("toolsError")
+            cls.entry=target["tools"]["dashboard"]
+
+        else:
+            entries=cls.rpc("tools/list",{})["tools"]
+            assert len(entries)==14
+            cls.entry=next(t for t in entries if t["name"]=="dashboard")
+        assert cls.tool("models")["config"] == str(cls.path), "Expected isolated HOME"
+
+    @classmethod
+    def rpc(cls,method,params,notify=False):
+        cls.seq += 1
+        r = dict(method=method,params=params,jsonrpc="2.0")
+        if not notify:
+            r["id"] = cls.seq
+        print(json.dumps(r),file=cls.proc.stdin,flush=True)
+        if notify:
+            return
+        for line in cls.proc.stdout:
+            msg = json.loads(line)
+            if msg.get("id")==cls.seq:
+                assert "error" not in msg,msg
+                return msg["result"]
+        raise RuntimeError("RPC server stopped")
+
+    @classmethod
+    def tool(cls,name,fail=False,**args):
+        if name in ("spawn","analyze"):
+            role = args.pop("role","analyst")
+            args.setdefault("stage",{"analyst":"analysis","reviewer":"review","tester":"tests","coder":"code"}[role])
+            args.setdefault("access","shareable")
+            args.setdefault("intent","external")
+            if "recipient" not in args:
+                step = {k:v for k,v in args.items() if k in ("stage","access","intent","alias","chars","workload")}
+                args["recipient"] = cls.tool("route",steps=[step])[0].get("recipient","no")
+        if name=="followup":
+            args.setdefault("access","shareable")
+            args.setdefault("recipient",cls.tool("wait",ids=[args["id"]])[0]["recipient"])
+        if CODEX:
+            r = cls.rpc("mcpServer/tool/call",dict(threadId=cls.tid, server="coanymodel",
+                                                   tool="worker_"+name, arguments=args))
+        else:
+            r = cls.rpc("tools/call",dict(name="worker_"+name,arguments=args))
+        s = r["content"][0]["text"]
+        assert SECRET not in s and "NEVER_RETURN" not in s
+        assert bool(r.get("isError")) == fail, s
+        return s if fail else json.loads(s)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.stdin.close()
+        try:
+            cls.proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            cls.proc.terminate()
+            cls.proc.wait(timeout=5)
+        cls.proc.stdout.close()
+        cls.http.shutdown()
+        cls.http.server_close()
+        cls.tmp.cleanup()
+
+    def done(self,i):
+        return self.tool("wait",ids=[i],seconds=10)[0]
+
+    def test_01_inventory(self):
+        self.assertEqual(len(self.tool("models")["models"]),3)
+        self.assertEqual(self.http.received,[])
+
+    def test_02_parallel_history(self):
+        a,b = [self.tool("spawn",role=r,task="parallel "+r)["id"] for r in ("reviewer","tester")]
+        for i,model in [(a,"a"),(b,"b")]:
+            result = self.done(i)
+            self.assertEqual(result["status"],"completed",result)
+            self.assertEqual(result["reported_model"],"mock-"+model)
+            self.assertEqual(result["usage"]["total_tokens"],20)
+        self.assertTrue(any("max_completion_tokens" in x for x in self.http.received))
+        self.tool("followup",id=a,task="追问")
+        self.assertEqual(self.done(a)["text"],"mock-a 追问")
+        history = self.http.received[-1]["messages"]
+        self.assertEqual(len(history),4)
+        self.assertNotIn("tester",json.dumps(history))
+        for i in [a,b]:
+            self.tool("close",id=i)
+        self.assertEqual(self.tool("list"),[])
+
+    def test_03_errors_redirect_no_retries(self):
+        n = len(self.http.received)
+        for task,code in [("redirect",307),("rate",429)]:
+            i = self.tool("spawn",task=task,alias="a")["id"]
+            self.assertIn(str(code),self.done(i)["error"])
+        self.assertEqual(len(self.http.received),n+2)
+
+    def test_04_cancel_timeout(self):
+        i = self.tool("spawn",task="slow",alias="a")["id"]
+        self.assertEqual(self.tool("wait",ids=[i],seconds=0)[0]["status"],"running")
+        self.tool("cancel",id=i)
+        self.assertEqual(self.done(i)["status"],"cancelled")
+        j = self.tool("spawn",task="slow",alias="short")["id"]
+        self.assertEqual(self.done(j)["status"],"failed")
+
+    def test_05_guardrails(self):
+        self.tool("spawn",alias="missing",task="x",fail=True)
+        self.tool("spawn",alias="a",task="x",base_url="http://example.com",fail=True)
+        self.tool("spawn",role="coder",task="x",fail=True)
+        self.tool("wait",ids=["unknown"],fail=True)
+        self.path.chmod(0o644)
+        try:
+            self.tool("models",fail=True)
+        finally:
+            self.path.chmod(0o600)
+
+    def test_06_truncation(self):
+        i = self.tool("spawn",task="limit",alias="b")["id"]
+        self.assertTrue(self.done(i)["truncated"])
+
+    def test_07_inbox_isolation_and_paging(self):
+        folder = self.path.parent/"inbox"/"a"
+        folder.mkdir(parents=True)
+        (folder/"x.log").write_text("a"*4800+"tail_marker")
+        (folder/"link.txt").symlink_to(folder/"x.log")
+        for alias,filename in [("a","../x.log"),("a","link.txt"),("b","x.log"),("a",".env")]:
+            self.tool("spawn",alias=alias,inputs=[filename],task="read",fail=True)
+        i = self.tool("spawn",alias="a",task="read",inputs=["x.log"])["id"]
+        page = self.done(i)
+        self.assertEqual(page["next_offset"],1600)
+        self.assertEqual(len(page["text"]),1600)
+        self.assertNotIn("tail_marker",page["text"])
+        n = len(self.http.received)
+        other = self.tool("wait",ids=[i],offset=page["next_offset"],limit=5000)[0]
+        self.assertIn("tail_marker",other["text"])
+        self.assertIsNone(other["next_offset"])
+        self.assertEqual(len(self.http.received),n)
+
+
+    def test_08_one_call(self):
+        n = len(self.http.received)
+        a = self.tool("analyze",task="short analysis",role="tester",alias="a")
+        self.assertEqual(a["status"],"completed")
+        self.assertEqual(a["reported_model"],"mock-a")
+        self.assertEqual(len(self.http.received),n+1)
+
+
+    def set_policy(self,**values):
+        data = json.loads(self.path.read_text())
+        data["policy"] = values
+        self.path.write_text(json.dumps(data))
+
+    def test_09_rules_and_classification(self):
+        self.set_policy(mode="economy",rules={"logs":"external:a","analysis":"codex"})
+        n = len(self.http.received)
+        cases = [("logs","restricted","bulk","blocked"),("logs","shareable","small","external"),
+                 ("review","shareable","bulk","external"),("review","shareable","complex","codex"),
+                 ("analysis","shareable","bulk","codex"),("tests","shareable","small","codex"),
+                 ("review","shareable","standard","external"),("code","shareable","bulk","codex")]
+        steps=[dict(stage=s,access=x,workload=l,chars=4200) for s,x,l,v in cases]
+        self.assertEqual([r["route"] for r in self.tool("route",steps=steps)],[v for _,_,_,v in cases])
+        self.tool("spawn",stage="analysis",task="x",alias="a",fail=True)
+        self.tool("analyze",stage="logs",task="x",alias="b",fail=True)
+        self.tool("spawn",stage="logs",task="x",recipient="old",fail=True)
+        self.tool("spawn",stage="logs",task="x",access="restricted",fail=True)
+        self.tool("spawn",stage="logs",task="x",access="staged",fail=True)
+        self.assertEqual(len(self.http.received),n)
+        a=self.tool("analyze",stage="logs",intent="auto",task="pinned")
+        self.assertEqual(a["alias"],"a")
+        self.set_policy(rules={"logs":"codex"})
+        self.tool("followup",id=a["id"],task="again",fail=True)
+        self.assertEqual(len(self.http.received),n+1)
+
+    def test_10_modes_caps_and_usage(self):
+        self.set_policy(mode="manual",rules={"review":"external:b"})
+        self.tool("analyze",task="x",stage="tests",intent="auto",fail=True)
+        a=self.tool("analyze",stage="review",intent="auto",task="pinned")
+        self.assertEqual(a["reported_model"],"mock-b")
+        self.set_policy(mode="economy",threshold=2500)
+        b=self.tool("analyze",stage="tests",intent="auto",chars=2500,task="routed")
+        self.assertEqual(b["alias"],"b")
+        n = self.tool("usage")["calls"]
+        self.assertGreaterEqual(n,2)
+        self.assertGreaterEqual(self.tool("usage")["reported_tokens"],40)
+        self.set_policy(mode="economy",daily_limit=n)
+        self.tool("analyze",stage="tests",task="limited",fail=True)
+        self.assertEqual(self.tool("usage")["calls"],n)
+        self.set_policy(daily_limit=0)
+        self.tool("analyze",stage="review",task="paused",fail=True)
+        self.set_policy()
+
+    def test_11_hook_prompt_privacy(self):
+        script=SERVER.parent/"hook.py"
+        def run():
+            return subprocess.check_output([sys.executable,"-I","-B",str(script)],
+                env=dict(os.environ,HOME=self.tmp.name),input=b'{"prompt":"SECRET_CANARY"}').decode()
+        self.set_policy()
+        self.assertEqual(json.loads(run()),{})
+        self.set_policy(mode="economy",rules={"tests":"external:b"})
+        msg=run()
+        self.assertIn("tests=external:b",msg)
+        self.assertNotIn("SECRET_CANARY",msg)
+        self.assertNotIn(SECRET,msg)
+        self.set_policy()
+
+
+    def test_12_dashboard(self):
+        entry=self.entry
+        self.assertEqual(entry["title"],"CoAnyModel")
+        meta=entry["_meta"]
+        self.assertEqual([x["type"] for x in meta["openai/ui"]["entrypoints"]],["global","thread"])
+        uri=meta["ui"]["resourceUri"]
+        if CODEX:
+            result=self.rpc("mcpServer/resource/read",dict(server="coanymodel",uri=uri,threadId=self.tid))
+            out=self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool="dashboard",arguments={}))
+        else:
+            result=self.rpc("resources/read",dict(uri=uri))
+            out=self.rpc("tools/call",dict(name="dashboard",arguments={}))
+        resource=result["contents"][0]
+        self.assertEqual(resource["mimeType"],"text/html;profile=mcp-app")
+        self.assertIn("ui/initialize",resource["text"])
+        self.assertNotIn('id="key"',resource["text"])
+        self.assertNotIn(SECRET,json.dumps(out))
+        self.assertEqual(len(out["structuredContent"]["models"]),3)
+
+
+    def test_13_sidebar_fallback(self):
+        import runpy
+        script=runpy.run_path(str(SERVER.parent/"open_panel.py"))
+        entry=script["launch"]
+        folder=Path(self.tmp.name)/"markers"
+        entry.__globals__["WAIT_DIR"]=folder
+        self.assertFalse(entry(lambda url:False,0.1))
+        self.assertFalse(entry(lambda url:True,0.01))
+        def receive(url):
+            self.assertTrue(url.endswith("/app/dashboard"))
+            script["received"]()
+            return True
+        self.assertTrue(entry(receive,0.2))
+        self.assertEqual(list(folder.iterdir()),[])
+
+
+    def test_14_discovery(self):
+        base="http://127.0.0.1:%d"%self.http.server_port
+        rows=catalog.discover(base+"/v1/",SECRET)
+        self.assertEqual(len(rows),5)
+        self.assertNotIn(SECRET,json.dumps(rows))
+        self.assertEqual(rows[0]["display_name"],"Flash")
+        self.assertEqual(rows[0]["context_length"],1048576)
+        self.assertEqual(rows[1]["context_length"],480000)
+        self.assertEqual(rows[2],{"model":"plain"})
+        self.assertEqual(rows[3]["max_output_tokens"],2048)
+        self.assertEqual(rows[4],{"model":"invalid"})
+        for path in ("/redirect","/v1"):
+            with self.assertRaises(routing.Problem) as caught:
+                catalog.discover(base+path,"wrong")
+            self.assertNotIn(SECRET,str(caught.exception))
+        self.assertEqual(self.http.paths,["/v1/models","/redirect/models","/v1/models"])
+
+    def test_15_effort(self):
+        self.assertEqual(catalog.thinking({},"api.deepseek.com"),{})
+        high={"reasoning_effort":"high"}
+        self.assertEqual(catalog.thinking(high,"openrouter.ai"),{"reasoning":{"effort":"high"}})
+        self.assertEqual(catalog.thinking({"reasoning_effort":"none"},"api.deepseek.com"),
+                         {"thinking":{"type":"disabled"}})
+        choice=catalog.metadata({"reasoning":{"supported_efforts":["low","high"],"mandatory":True}},
+                                "openrouter.ai")
+        self.assertEqual(choice["efforts"],["low","high"])
+        orig=self.path.read_text()
+        try:
+            doc=json.loads(orig)
+            doc["models"]["a"].update(high,context_length=64000,max_parallel=2)
+            self.path.write_text(json.dumps(doc))
+            self.tool("analyze",alias="a",task="reason")
+            self.assertEqual(self.http.received[-1]["reasoning_effort"],"high")
+            self.tool("analyze",alias="b",task="default")
+            self.assertNotIn("reasoning_effort",self.http.received[-1])
+            for invalid in ({"max_parallel":0},{"max_parallel":33},{"reasoning_effort":"bad"},
+                            {"efforts":["low"]},{"max_output_tokens":512}):
+                invalid_doc=json.loads(self.path.read_text())
+                invalid_doc["models"]["a"].update(invalid)
+                self.path.write_text(json.dumps(invalid_doc))
+                self.tool("models",fail=True)
+                self.path.write_text(json.dumps(doc))
+        finally:
+            self.path.write_text(orig)
+
+    def test_16_shared_slots(self):
+        orig=self.path.read_text()
+        old=routing.ROOT
+        try:
+            routing.ROOT=self.path.parent
+            doc=json.loads(orig)
+            doc["models"]["a"]["max_parallel"]=1
+            doc["policy"]={"parallel":2}
+            self.path.write_text(json.dumps(doc))
+            before=self.tool("usage")["calls"]
+            with routing.claim_slot("a",2,1):
+                self.assertIn("Model concurrency",self.tool("spawn",alias="a",task="busy",fail=True))
+                with routing.claim_slot("b",2,2):
+                    self.assertIn("Concurrency limit",self.tool("spawn",alias="b",task="busy",fail=True))
+                self.assertEqual(self.tool("usage")["calls"],before)
+                self.assertEqual(self.tool("analyze",alias="b",task="ok")["status"],"completed")
+            self.assertEqual(self.tool("analyze",alias="a",task="ok")["status"],"completed")
+        finally:
+            routing.ROOT=old
+            self.path.write_text(orig)
+
+    def test_17_panel_settings(self):
+        def panel(name,**args):
+            if CODEX:
+                return self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool=name,arguments=args))
+            return self.rpc("tools/call",dict(name=name,arguments=args))
+        orig=self.path.read_text()
+        try:
+            panel("coanymodel_save",language="en")
+            d=panel("dashboard")["structuredContent"]
+            self.assertEqual(d["language"],"en")
+            self.assertNotIn("base_url",d["models"][0])
+            form={k:d[k] for k in ("revision","policy","routes")}
+            bad=panel("coanymodel_save",**form,tuning={"a":{"key_file":"secret"}})
+            self.assertTrue(bad["isError"])
+            out=panel("coanymodel_save",**form,tuning={"a":{"max_parallel":2,"reasoning_effort":"low"}})
+            self.assertEqual(out["structuredContent"]["models"][0]["reasoning_effort"],"low")
+            self.assertNotIn(SECRET,json.dumps(out))
+        finally:
+            self.path.write_text(orig)
+
+
+if __name__=="__main__":
+    signal.alarm(60)
+    unittest.main(verbosity=2)

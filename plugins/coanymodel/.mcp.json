@@ -1,0 +1,25 @@
+{
+  "mcpServers": {
+    "coanymodel": {
+      "command": "/usr/bin/python3",
+      "args": [
+        "-I",
+        "-B",
+        "./scripts/server.py"
+      ],
+      "cwd": ".",
+      "tool_timeout_sec": 60,
+      "tools": {
+        "worker_analyze": {
+          "approval_mode": "prompt"
+        },
+        "worker_spawn": {
+          "approval_mode": "prompt"
+        },
+        "worker_followup": {
+          "approval_mode": "prompt"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,126 @@
+// Keep field values and selections in place when switching the interface language.
+const en={
+'CoAnyModel · 分工控制台':'CoAnyModel · Dashboard','关闭服务':'Stop server','刷新':'Refresh',
+'任务分工':'Task routing','保存设置':'Save settings','分配规则':'Routing','模型与角色':'Models & roles','调用记录':'Usage',
+'工作模式':'Mode','手动分配':'Manual','未指定的任务留给 Codex':'Keep unassigned tasks in Codex',
+'智能节流':'Economy','优先外派长文本和批量任务':'Delegate long inputs and batch work',
+'按阶段指定执行者':'Routing by stage','恢复推荐规则':'Reset rules','工作阶段':'Stage','默认角色':'Role',
+'接入第一个模型':'Connect your first model','输入 API 地址和密钥，自动获取模型列表。':'Enter an API base URL and key to discover models.',
+'＋ 添加模型':'+ Add model','管理模型与密钥 ↗':'Manage models & keys ↗','分工预演':'Routing preview',
+'阶段':'Stage','工作量':'Workload','普通':'Standard','短任务':'Short','批量':'Batch','复杂判断':'Complex',
+'输入字符数':'Input characters','材料范围':'Data access','允许外发':'Shareable','专用收件目录':'Inbox only',
+'禁止外发':'Restricted','按当前设置预演':'Preview uses current settings','节流与限制':'Limits',
+'每日上限（0 暂停）':'Daily calls (0 pauses)','全局最大并发':'Global concurrency',
+'智能节流的字符阈值':'Economy threshold in characters','外部模型':'External models',
+'每个模型的并发数同时受全局上限约束。':'The global concurrency limit applies to all models combined.',
+'尚未添加模型。':'No models yet.','角色默认模型':'Default models by role','按模型放行文件':'Model inboxes',
+'把 UTF-8 文本放入':'Place UTF-8 files under','下对应的模型别名目录。':'in the folder named after the model alias.',
+'外部 API 用量':'External API usage','刷新记录':'Refresh','近 7 日':'Last 7 days','模型':'Model','成功 / 调用':'Success / calls',
+'已报告 Token':'Reported tokens','平均耗时':'Avg. time','Token 合计仅含接口返回的用量。':'Totals include only tokens reported by the API.',
+'添加模型':'Add model','供应商':'Provider','Qwen 北京':'Qwen Beijing','Kimi 国内':'Kimi China','本机 vLLM':'Local vLLM',
+'自定义':'Custom','别名':'Alias','自动生成，可修改':'Generated automatically','本机免鉴权可留空':'Optional for local servers',
+'重新检测':'Detect again','可用模型':'Available models','模型 ID':'Model ID','可手动填写':'Enter an ID manually',
+'上下文长度':'Context window','未返回，可填写':'Unknown, enter manually','输出上限（Token）':'Output limit (tokens)',
+'思考强度':'Reasoning effort','最大并发':'Max concurrency','跟随全局':'Use global limit','输出参数':'Output parameter',
+'密钥以明文保存在本机，仅当前用户可读。':'The key is stored locally in an owner-only plain text file.',
+'取消':'Cancel','保存模型':'Save model','分析':'Analyst','编写':'Coder','审查':'Reviewer','测试':'Tester',
+'关闭':'Off','最低':'Minimal','低':'Low','中':'Medium','高':'High','极高':'Extra high','最高':'Max',
+'模型默认':'Model default','检查密钥':'Check API key','尚未保存':'Unsaved','等待配置':'No models',
+'暂停此阶段':'Stage paused','无法预演':'Preview unavailable','今日调用':'Calls today','今日完成':'Completed today',
+'未报告用量':'Missing usage','跟随模式':'Use mode','固定 Codex':'Codex only','不指定':'Unassigned','设置已保存':'Settings saved',
+'需求与架构':'Planning & architecture','文献与证据提取':'Research & evidence','日志与错误定位':'Log analysis',
+'长文与代码库梳理':'Summaries & codebase review','数据与一般分析':'Data analysis','代码审查':'Code review',
+'代码与补丁草稿':'Code & patch drafts','测试设计':'Test design','写作与翻译':'Writing & translation',
+'验证与验收':'Verification','结论与交付':'Final delivery','固定由 Codex 完成':'Assigned to Codex',
+'固定外部分工与本轮限制冲突，需调整规则或范围':'The assigned model conflicts with this task’s access level.',
+'本轮仅限 Codex':'Codex only for this task','材料未获外发授权':'Data sharing is restricted',
+'指定别名与固定规则冲突':'The alias conflicts with the assigned model.',
+'自动分配只能使用已配置的角色模型':'Automatic routing uses the role’s configured model.',
+'用户固定分工':'Assigned by rule','本次明确指定外部处理':'Explicitly delegated',
+'手动模式，未指定外部处理':'Manual mode with no external assignment',
+'短任务或复杂判断保留给 Codex':'Short or complex tasks stay in Codex',
+'输入量低于节流阈值':'Input below the economy threshold','批量任务或输入量达到节流阈值':'Batch work or input at the economy threshold',
+'未配置对应模型':'No model assigned','已暂停外部调用':'External calls paused',
+'编辑':'Edit','移除':'Remove','请先保存设置':'Save your changes first','接口未开放思考强度':'Effort selection unavailable',
+'填写地址和密钥后自动检测':'Enter your URL and key for automatic discovery','准备检测…':'Preparing…',
+'正在读取模型列表…':'Loading models…','手动填写模型 ID':'Enter a model ID manually','编辑模型':'Edit model',
+'留空沿用原密钥':'Leave blank to keep the saved key','点重新检测更新模型信息':'Use Detect again to refresh model details',
+'模型已保存':'Model saved','放弃更改并退出？':'Discard changes and exit?','控制台已关闭':'Console closed',
+'控制台已过期，请重新打开':'Session expired. Reopen the console.',
+'连接超时，请重新打开 CoAnyModel':'Connection timed out. Reopen CoAnyModel.',
+'本次操作未完成':'Action failed','未收到设置，请刷新或在本机控制台打开':'Refresh or open the local console.',
+'在浏览器保存后，点右上角刷新':'Save in your browser, then click Refresh.',
+'设置已变化，请刷新页面':'Settings changed. Refresh the page.','地址已变更，请重新添加模型':'Add a new model for a different URL.',
+'别名已存在':'Alias already exists','密钥长度超限':'API key too long','密钥格式不正确':'Invalid API key',
+'远程模型需要 API Key':'Remote models require an API key','请先解除该模型的固定分工并保存':'Remove this model from fixed rules and save first.',
+'请检查本机设置文件和输入格式':'Check your settings and input.','请检查 API Key 和访问权限':'Check your API key and permissions',
+'模型列表过大':'Model list too large','无法连接模型接口，请检查地址或网络':'Cannot connect to the API',
+'无法解析模型列表':'Invalid model list','接口未返回模型列表':'No model list returned','未找到可用模型':'No models found',
+'请选择模型支持的思考强度':'Select a supported reasoning effort','输出上限超过模型限制':'Output exceeds the model limit',
+'输出上限需小于上下文长度':'Output must be shorter than the context window','请填写 API Key':'Enter an API key',
+'密钥格式无效':'Invalid API key','模型名称无效':'Invalid model name','思考档位无效':'Invalid reasoning effort',
+'请检查 CoAnyModel 本机设置并刷新。':'Check CoAnyModel settings and refresh.'
+};
+let lang='zh',initialized=false;
+const source=new WeakMap();
+function tr(s){
+  if(lang==='zh'||!/[\u4e00-\u9fff]/.test(s))return s;
+  const key=s.trim();
+  if(Object.hasOwn(en,key))return s.replace(key,en[key]);
+  if(key.endsWith('，可手动填写'))return tr(key.slice(0,-6))+'. Enter the ID manually.';
+  return s.replace(/^已发现 (\d+) 个模型/,(_,n)=>n+(n==='1'?' model found':' models found'))
+    .replace(/^(\d+) 个模型$/,(_,n)=>n+(n==='1'?' model':' models'))
+    .replace('，当前 ID 未列出',' · current ID missing')
+    .replace('模型列表请求失败（','Discovery failed (').replace('）',')')
+    .replace(/^固定外部 · /,'External · ').replace(/^外部模型 · /,'External · ')
+    .replace(/^(关闭|最低|低|中|高|极高|最高) · (\w+)$/,(_,k)=>en[k])
+    .replace(/^默认 · (.+)$/,(_,k)=>'Default · '+(en[k]||k))
+    .replaceAll('上下文 ','Context ').replaceAll('未返回','unknown').replaceAll('输出上限 ','Output limit ')
+    .replaceAll('最大输出 ','Max output ').replaceAll('检查密钥','Check key').replaceAll('接口未开放思考强度','Effort unavailable');
+}
+function translate(node){
+  if(node.nodeType===Node.TEXT_NODE){
+    const original=source.get(node)??node.data;
+    if(!/[\u4e00-\u9fff]/.test(original))return;
+    source.set(node,original);
+    const text=tr(original);
+    if(node.data!==text)node.data=text;
+    return;
+  }
+  if(node.nodeType!==Node.ELEMENT_NODE || node.matches('script,style,#language,#picked,#inbox,.entry strong'))return;
+  for(const attr of ['placeholder','aria-label']){
+    if(!node.hasAttribute(attr))continue;
+    const label=node.getAttributeNode(attr);
+    const value=source.get(label)??label.value;
+    if(!source.has(label)||label.value!==tr(value)&&label.value!==value&&/[\u4e00-\u9fff]/.test(label.value))source.set(label,label.value);
+    const next=tr(source.get(label));
+    if(label.value!==next)label.value=next;
+  }
+  for(const c of node.childNodes)translate(c);
+}
+function setLanguage(value){
+  lang=value;
+  document.documentElement.lang=lang==='en'?'en':'zh-CN';
+  $('language').textContent=lang==='en'?'中文':'English';
+  translate(document.documentElement);
+}
+function initLanguage(value){
+  if(initialized)return;
+  initialized=true;
+  setLanguage(value||(/^zh/i.test(navigator.language)?'zh':'en'));
+  const observer=new MutationObserver(changes=>{
+    for(const c of changes){
+      if(c.target.closest?.('script,style,#language,#picked,#inbox,.entry strong'))continue;
+      if(c.type==='attributes')translate(c.target);
+      else for(const n of c.addedNodes)translate(n);
+    }
+  });
+  observer.observe(document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['placeholder','aria-label']});
+  $('language').onclick=async()=>{
+    const button=$('language');button.disabled=true;
+    setLanguage(lang==='en'?'zh':'en');
+    try{await post('language',{language:lang})}
+    catch(e){say(e.message)}
+    finally{button.disabled=false}
+  };
+}

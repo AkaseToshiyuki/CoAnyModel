@@ -1,0 +1,21 @@
+{
+  "name": "coanymodel",
+  "version": "0.3.2",
+  "description": "Use independent OpenAI-compatible API workers for scoped tasks in Codex.",
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "CoAnyModel",
+    "shortDescription": "按任务分工，在 Codex 和外部模型间选择执行者。",
+    "longDescription": "为每个子任务选择 OpenAI 兼容接口、模型和角色。支持并发、追问、取消及用量查看。无需 DSH。",
+    "category": "Developer Tools",
+    "defaultPrompt": [
+      "打开 CoAnyModel 设置",
+      "显示 CoAnyModel 当前分工与今日用量，不发起推理。",
+      "使用 CoAnyModel 预演日志分析、修复草稿和验收的分工，不发送材料。"
+    ],
+    "brandColor": "#067960",
+    "logo": "./assets/icon.svg"
+  },
+  "hooks": "./hooks/hooks.json"
+}
