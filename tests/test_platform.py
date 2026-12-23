@@ -17,6 +17,10 @@ import server
 
 
 class PlatformTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"),"Node.js required for UI tests")
+    def test_ui_races(self):
+        subprocess.run([shutil.which("node"),str(ROOT/"tests/test_ui.cjs")],check=True,timeout=15)
+
     def test_storage(self):
         with tempfile.TemporaryDirectory() as tmp:
             secret=Path(tmp)/"keys"/"mock"
@@ -52,6 +56,29 @@ class PlatformTests(unittest.TestCase):
             self.assertTrue((data/"CoAnyModel"/"marketplace"/PLUGIN/".mcp.json").is_file())
             self.assertIn("coanymodel@coanymodel-local",(codex/"config.toml").read_text(encoding="utf-8"))
 
+            # Exercise the actual sidebar save and standalone restore against this
+            # temporary Codex home only. No model credentials or API calls needed.
+            code="""
+import json,os,sys
+from pathlib import Path
+sys.path.insert(0,sys.argv[1])
+import console_local as local,panel,server
+for mode in ('off','maximum'):
+    snap=local.snapshot()
+    args=dict(revision=snap['revision'],routes=snap['routes'],policy=dict(snap['policy'],mode=mode))
+    if mode=='off':
+        out=panel.call('coanymodel_save',args)
+        assert out['structuredContent']['policy']['mode']=='off'
+    else:
+        assert local.action(dict(op='policy',**args))['policy']['mode']==mode
+    assert server.disabled()==(mode=='off')
+    raw=(Path(os.environ['CODEX_HOME'])/'config.toml').read_text(encoding='utf-8')
+    section=raw.split('[plugins."coanymodel@coanymodel-local"]',1)[1].split('[',1)[0]
+    assert ('enabled = '+str(mode!='off').lower()) in section
+"""
+            subprocess.run([sys.executable,"-B","-I","-c",code,str(ROOT/PLUGIN/"scripts")],
+                           cwd=home,env=env,check=True,timeout=40)
+
     def test_launchers(self):
         with tempfile.TemporaryDirectory() as tmp:
             home=Path(tmp)/"Test 用户"
@@ -67,10 +94,12 @@ class PlatformTests(unittest.TestCase):
             platform_io.save(cfg/"models.json",json.dumps(config,ensure_ascii=False))
             hook=json.loads((folder/"hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]["UserPromptSubmit"][0]["hooks"][0]
             cmd=hook["commandWindows" if os.name=="nt" else "command"]
-            out=subprocess.check_output(cmd,shell=True,cwd=home,env=env,timeout=12)
+            platform_io.save(cfg/"inbox"/"sample"/"events.log","x"*20000)
+            event=json.dumps({"prompt":"diagnose events.log"}).encode()
+            out=subprocess.check_output(cmd,shell=True,cwd=home,env=env,timeout=12,input=event)
             self.assertIn(b"CoAnyModel economy",out)
             if os.name=="nt":
-                out=subprocess.check_output(["powershell.exe","-NoProfile","-NonInteractive","-Command",cmd],cwd=home,env=env,timeout=15)
+                out=subprocess.check_output(["powershell.exe","-NoProfile","-NonInteractive","-Command",cmd],cwd=home,env=env,timeout=15,input=event)
                 self.assertIn(b"CoAnyModel economy",out)
             mcp=json.loads((folder/".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["coanymodel"]
             self.assertTrue(all(mcp["tools"][k]["approval_mode"]=="prompt" for k in ("worker_spawn","worker_analyze","worker_followup","worker_batch")))

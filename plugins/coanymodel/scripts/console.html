@@ -67,18 +67,27 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
   #records td:nth-child(2){text-align:right}
   #records td:nth-child(4)::after{content:' Tokens';color:var(--muted)}
 }
+#off{display:flex;align-items:center;gap:6px;background:transparent;border-color:#664444;color:#ffb2ae}
+#off span{font:inherit;color:inherit}#off:hover:enabled{border-color:#ff948d;background:#392224}
+#modeHint:not([hidden]){display:block;margin-top:12px}
+footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
+@media(max-width:460px){header>div{gap:7px}header button{padding:7px 8px}header .mark{display:none}}
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.7</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.7</span><button type="button" class="push" id="language">English</button><button type="button" id="off"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span id="offText">关闭插件</span></button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button id="guardTab">保护对话</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
-<div class="split"><div class="box"><h2>工作模式</h2><div class="two"><button id="manual" class="mode">手动分配<small>未指定的任务留给 Codex</small></button><button id="economy" class="mode">智能节流<small>优先外派长文本和批量任务</small></button></div></div>
+<div class="split"><div class="box"><h2>工作模式</h2><div class="two"><button id="intensive" class="mode">更高强度<small>Codex 与后端并行处理</small></button>
+<button id="economy" class="mode">智能节流<small>仅分流大文件分析，精确筛查留在本地</small></button>
+<button id="maximum" class="mode">最大节约<small>Codex 规划分配，后端执行与起草</small></button>
+<button id="manual" class="mode">手动规定<small>未指定的任务留给 Codex</small></button></div>
+<small id="modeHint" hidden></small></div>
 <div class="box"><div class="row"><h2>按阶段指定执行者</h2><button class="push" id="reset">恢复推荐规则</button></div><table><thead><tr><th>工作阶段</th><th>分配规则</th><th>默认角色</th></tr></thead><tbody id="rows"></tbody></table></div></div>
 <aside class="split"><div class="box" id="setup"><h2>接入第一个模型</h2><p>输入 API 地址和密钥，自动获取模型列表。</p><button class="space primary add">＋ 添加模型</button></div>
-<div class="box"><h2>分工预演</h2><div class="two"><label>阶段<select id="stage"></select></label><label>工作量<select id="work"><option value="standard">普通</option><option value="small">短任务</option><option value="bulk">批量</option><option value="complex">复杂判断</option></select></label>
-<label>输入字符数<input id="length" type="number" value="12000" min="0"></label><label>材料范围<select id="access"><option value="shareable">允许外发</option><option value="staged">专用收件目录</option><option value="restricted">禁止外发</option></select></label></div>
+<div class="box"><h2>分工预演</h2><div class="two"><label>阶段<select id="stage"></select></label><label>工作量<select id="work"><option value="standard">普通</option><option value="small">短任务</option><option value="bulk">批量</option><option value="exact">精确筛查</option><option value="complex">复杂判断</option></select></label>
+<label>输入字符数<input id="length" type="number" value="12000" min="0"></label><label>材料范围<select id="access"><option value="shareable">允许外发</option><option value="staged" selected>专用收件目录</option><option value="restricted">禁止外发</option></select></label></div>
 <div class="pale"><strong id="dest"></strong><p id="why"></p><small id="expected"></small></div><small>按当前设置预演</small></div>
-<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="9007199254740991" placeholder="不限次数"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"><small>普通任务达到阈值时考虑外派，批量任务不限长度。</small></label>
+<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="9007199254740991" placeholder="不限次数"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"><small>仅考虑专用收件目录中的文件，批量任务也需达到阈值。</small></label>
 <label class="full">自动分工的思考强度<select id="quick"><option value="1">优先低强度</option><option value="0">按模型设置</option></select><small>仅自动分工时尝试降低强度，复杂任务沿用模型设置。</small></label></div></div>
 <div class="box"><h2>任务流程保护</h2><div class="two">
 <label class="full">保护模式<select id="protection"><option value="1">自动接管</option><option value="0">关闭</option></select></label>
@@ -103,6 +112,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 <section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2></div><div class="stats" id="stats"></div><div class="box"><h2>最近 100 次调用</h2><p id="emptyCalls" hidden>暂无调用记录</p><table id="logTable"><thead><tr><th>会话与时间</th><th>模型与阶段</th><th>状态</th><th>Token</th><th>耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
 <div id="notice" role="status" hidden></div></main>
 <!-- local -->
+<footer><button id="exit">退出本地控制台</button></footer>
 <dialog id="modal">
 <form id="modelForm" autocomplete="off">
 <h2 id="title">添加模型</h2>
@@ -119,7 +129,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 <label>输出上限（Token）<input type="number" min="1" max="65536" required id="tokens" value="2048"></label>
 <label>思考强度<select id="effort"></select></label>
 <label>最大并发<input type="number" id="modelLimit" min="1" max="32" placeholder="跟随全局"></label>
-<label class="full">请求超时（秒）<input id="timeout" type="number" min="1" max="600" placeholder="自动"><small>留空时智能节流按输入长度等待 180、300 或 420 秒。</small></label>
+<label class="full">请求超时（秒）<input id="timeout" type="number" min="1" max="600" placeholder="自动"><small>留空时自动分工按输入长度等待 180、300 或 420 秒。</small></label>
 <label class="full">输出参数<select id="field"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
 </div>
 <p class="mini">密钥保存在当前用户的本机配置中。</p>
@@ -161,12 +171,40 @@ function modelCard(m){
 function el(tag,text){let x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x}
 function options(id,arr,current){let s=typeof id==='string'?$(id):id;s.replaceChildren();for(let [v,t] of arr)s.add(new Option(t,v));s.value=current;return s}
 function row(id,values){let tr=el('tr');for(let v of values){let td=el('td');if(v instanceof Node)td.append(v);else td.textContent=v;tr.append(td)}$(id).append(tr)}
-function status(){for(let k of ['manual','economy'])$(k).classList.toggle('selected',mode===k);$('state').textContent=data.models.length?data.models.length+' 个模型':'等待配置';$('state').className='tag'+(data.models.length?'':' warn')}
-function settings(){let rules={},routes={},policy={mode,rules};for(let k in data.stages)rules[k]=$('rule_'+k).value;for(let k of data.roles)if($('role_'+k).value)routes[k]=$('role_'+k).value;for(let k of ['daily_limit','parallel','threshold','quick','warn_at','auto_open','protection','protect5','protect7'])policy[k]=$(k).value===''?null:Number($(k).value);const tuning=Object.create(null);
+const modes=['intensive','economy','maximum','manual','off'];
+function ruleKey(){return mode==='intensive'?'parallel_rules':mode==='maximum'?'max_rules':'rules'}
+function ruleOptions(select,stage){
+  const both=mode==='intensive';
+  return options(select,[['auto',both?'Codex + 默认角色':'跟随模式'],['codex',both?'仅 Codex':'固定 Codex'],
+    ...data.models.map(({alias})=>['external:'+alias,(both?'Codex + ':'固定外部 · ')+alias])],data.policy[ruleKey()][stage]);
+}
+function modeView(){
+  for(const k of modes){
+    $(k).classList.toggle('selected',mode===k);
+    $(k).setAttribute('aria-pressed',String(mode===k));
+  }
+  const off=mode==='off',max=mode==='maximum',both=mode==='intensive';
+  $('offText').textContent=off?'已关闭':'关闭插件';
+  $('quick').disabled=both||off;
+  $('modeHint').hidden=!off&&!max&&!both;
+  $('modeHint').textContent=off?'已关闭时请用独立控制台重新启用插件。切换后请重启 Codex。':
+    both?'默认每个阶段都独立完成两份分析，由 Codex 对照汇总。此模式会增加用量。':
+    max?'独立分配规则，短任务和复杂任务均可外派。':'';
+  $('threshold').disabled=mode!=='economy';
+  $('guardTab').disabled=off;
+  for(const k in data.stages){
+    const e=$('rule_'+k);if(e)e.disabled=off||(max&&k==='plan');
+  }
+}
+function status(){modeView();$('state').textContent=data.models.length?data.models.length+' 个模型':'等待配置';$('state').className='tag'+(data.models.length?'':' warn')}
+function settings(){let rules={},routes={},policy={mode,rules:data.policy.rules,max_rules:data.policy.max_rules,parallel_rules:data.policy.parallel_rules};
+policy[ruleKey()]=rules;for(let k in data.stages)rules[k]=$('rule_'+k).value;for(let k of data.roles)if($('role_'+k).value)routes[k]=$('role_'+k).value;for(let k of ['daily_limit','parallel','threshold','quick','warn_at','auto_open','protection','protect5','protect7'])policy[k]=$(k).value===''?null:Number($(k).value);const tuning=Object.create(null);
 for(const m of data.models)tuning[m.alias]={reasoning_effort:$('effort_'+m.alias).value,max_parallel:$('limit_'+m.alias).value===''?null:Number($('limit_'+m.alias).value)};
 return {policy,routes,tuning}}
-async function preview(){let i=++seq;$('expected').replaceChildren();try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason;
- if(x.route==='external'&&x.timeout_s){
+async function preview(){let i=++seq;$('expected').replaceChildren();
+ if(mode==='off'){$('dest').textContent='Codex';$('why').textContent='CoAnyModel 已关闭';return}
+ try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='parallel'?'Codex + '+x.alias:x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason;
+ if(['parallel','external'].includes(x.route)&&x.timeout_s){
    $('expected').append(el('span','预计超时上限'),' '+x.timeout_s+' s · ',el('span','思考强度'),' ',el('span',levels[x.effort]||'模型默认'));
  }
 }catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
@@ -190,7 +228,7 @@ function activity(d){$('stats').replaceChildren();$('records').replaceChildren()
     model.append(el('small',d.stages[r.stage]?.[0]||r.stage));
     const state=el('div'),badge=el('span',({completed:'已完成',failed:'失败',started:'进行中',cancelled:'已取消'})[r.status]||r.status);
     badge.className=r.status;state.append(badge);
-    if(r.error)state.append(el('small',({network:'网络连接失败',timeout:'请求超时',empty:'无正文',launch:'启动失败',
+    if(r.error)state.append(el('small',({network:'网络连接失败',dns:'域名解析失败',tls:'TLS 连接失败',disconnect:'连接中断',refused:'连接被拒绝',timeout:'请求超时',empty:'无正文',truncated:'输出被截断',launch:'启动失败',
       exit:'进程退出',reload:'请重启 Codex',invalid:'响应异常'})[r.error]||r.error));
     const duration=r.elapsed_ms;
     row('records',[session,model,state,r.tokens??'—',duration==null?'—':duration<1000?duration+' ms':(duration/1000).toFixed(1)+' s']);
@@ -209,15 +247,32 @@ function quotaView(d){
 }
 function render(d){quotaView(d);data=d;syncStatus('自动保存');initLanguage(d.language);dirty=false;mode=d.policy.mode;status();let choices=d.models.map(m=>[m.alias,m.alias]);$('setup').hidden=!!choices.length;$('empty').hidden=!!choices.length;$('inbox').textContent=d.inbox;for(let id of ['rows','modelrows','roleRows'])$(id).replaceChildren();
 options('stage',Object.entries(d.stages).map(([k,v])=>[k,v[0]]),$('stage').value||'logs');
-for(let [s,[title,role]] of Object.entries(d.stages)){let select=options(el('select'),[['auto','跟随模式'],['codex','固定 Codex'],...choices.map(([v])=>['external:'+v,'固定外部 · '+v])],d.policy.rules[s]);select.id='rule_'+s;select.setAttribute('aria-label',title);select.onchange=change;row('rows',[title,select,names[role]])}
+for(let [s,[title,role]] of Object.entries(d.stages)){let select=ruleOptions(el('select'),s);select.id='rule_'+s;select.setAttribute('aria-label',title);select.onchange=change;row('rows',[title,select,names[role]])}
 for(let k of ['daily_limit','parallel','threshold','quick','warn_at','auto_open','protection','protect5','protect7']){$(k).value=d.policy[k]??'';$(k).oninput=change}
 for(let r of d.roles){let l=el('label',names[r]);let s=options(el('select'),[['','不指定'],...choices],d.routes[r]||'');s.id='role_'+r;s.onchange=change;l.append(s);$('roleRows').append(l)}
 d.models.forEach(modelCard);
-activity(d);preview();protectionView(d)}
+modeView();activity(d);preview();protectionView(d)}
 document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['rules','models','guard','usage'].forEach((x,j)=>$(x).hidden=i!==j);syncView()});
-for(let k of ['manual','economy'])$(k).onclick=()=>{mode=k;change()};
+for(let k of modes)$(k).onclick=async()=>{
+  if(mode===k||!await flushSettings())return;
+  if(k==='off'&&!confirm(tr('关闭后 Codex 无法使用本插件。可通过独立控制台重新启用，切换后请重启 Codex。')))return;
+  for(const id of modes)$(id).disabled=true;
+  try{
+    mode=k;
+    for(const stage in data.stages)ruleOptions($('rule_'+stage),stage);
+    change();
+    await flushSettings();
+  }finally{
+    const inactive=!$('exit')&&data.policy.mode==='off';
+    for(const id of modes)$(id).disabled=inactive;
+    if(inactive){
+      for(const e of document.querySelectorAll('main input,main select,main button,nav button,#language'))e.disabled=true;
+      $('modeHint').textContent='插件已关闭。请从独立控制台重新启用并重启 Codex。';
+    }
+  }
+};
 for(let k of ['stage','length','work','access'])$(k).oninput=preview;
-$('reset').onclick=()=>{for(let k in data.stages)$('rule_'+k).value=['plan','verify','final'].includes(k)?'codex':'auto';change()};
+$('reset').onclick=()=>{for(let k in data.stages)$('rule_'+k).value=(mode==='intensive'?[]:mode==='maximum'?['plan']:['plan','verify','final']).includes(k)?'codex':'auto';change()};
 bindControls();
 bindSync();
 post('read').then(d=>{render(d);if(d.manage)openModels()}).catch(e=>say(e.message,true))

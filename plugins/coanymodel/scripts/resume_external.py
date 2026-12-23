@@ -46,6 +46,7 @@ def choose(paths,label):
 def request(alias,target,history,details=False,session="",source="terminal"):
     script=server.worker_script()
     models,_,policy=server.config()
+    check(policy["mode"]!="off","CoAnyModel 已关闭")
     m=models.get(alias)
     check(m and rt.target(alias,m)==target,"Model changed. Reopen the launcher.")
     size=sum(len(x["content"]) for x in history)
@@ -62,8 +63,9 @@ def request(alias,target,history,details=False,session="",source="terminal"):
             check(not proc.returncode,"Worker exited with code "+str(proc.returncode))
             result=json.loads(proc.stdout)
             check("error" not in result and result.get("text"),result.get("error","Incomplete response"))
-            job.update(result,status="completed")
+            job.update(result)
             check(not result.get("truncated"),"Output truncated. No action performed.")
+            job["status"]="completed"
             if details:
                 return result
             if result.get("reported_model") not in (None,m["model"]):

@@ -16,12 +16,12 @@ function change(event){
 }
 function baseline(d){
   const tuning=Object.create(null);
-  for(const m of d.models)tuning[m.alias]={reasoning_effort:m.reasoning_effort,max_parallel:m.max_parallel};
+  for(const m of d.models)tuning[m.alias]={reasoning_effort:m.reasoning_effort,max_parallel:m.max_parallel??null};
   return {policy:d.policy,routes:d.routes,tuning};
 }
 // Rebase only fields edited here. A simultaneous edit of the same field wins in the other window.
-function mergeSettings(old,wanted,fresh){
-  const before=baseline(old),out=baseline(fresh);
+function mergeSettings(old,wanted,fresh,before=baseline(old)){
+  const out=baseline(fresh);
   function apply(a,b,c){
     for(const k of new Set([...Object.keys(a),...Object.keys(b)])){
       if(typeof a[k]==='object'&&a[k]!==null){
@@ -41,29 +41,37 @@ function mergeSettings(old,wanted,fresh){
   }
   return apply(before,wanted,out)?out:null;
 }
+// An edit can arrive while the merged version is being saved. Compare only
+// subsequent edits with the last submitted form, never repost a stale form.
+let rebase=null;
 async function writeSettings(){
   while(dirty){
     if(!validSettings()){syncStatus('请检查设置',true);return false}
-    let stamp=changes,rebased=false,fresh;
+    let stamp=changes,submitted=settings(),fresh;
     try{
-      try{fresh=await post('policy',settings())}
-      catch(e){
+      try{
+        if(!rebase)fresh=await post('policy',submitted);
+      }catch(e){
         if(e.message!=='设置已在其他窗口更改')throw e;
+      }
+      if(!fresh){
         const latest=await post('read');
-        if(!validSettings())return false;
+        if(!validSettings()){syncStatus('请检查设置',true);return false}
         stamp=changes;
-        const merged=mergeSettings(data,settings(),JSON.parse(JSON.stringify(latest)));
+        submitted=settings();
+        const merged=mergeSettings(data,submitted,JSON.parse(JSON.stringify(latest)),rebase||baseline(data));
         if(!merged){
-          render(latest);syncStatus('设置冲突，已加载最新值',true);return false;
+          rebase=null;render(latest);syncStatus('设置冲突，已加载最新值',true);return false;
         }
         fresh=await post('policy',{...merged,revision:latest.revision});
-        rebased=true;
+        if(stamp!==changes){rebase=submitted;continue}
+        rebase=null;render(fresh);
+      }else{
+        data=fresh;
+        if(stamp!==changes)continue;
+        dirty=false;
+        activity(fresh);quotaView(fresh);protectionView(fresh);preview();
       }
-      data=fresh;
-      if(stamp!==changes)continue;
-      dirty=false;
-      if(rebased)render(fresh);
-      else{activity(fresh);quotaView(fresh);protectionView(fresh);preview()}
       syncStatus('已自动保存');
     }catch(e){
       if(stamp!==changes)continue;
@@ -79,7 +87,7 @@ async function flushSettings(){
   return writing;
 }
 async function syncView(){
-  if(!data||reading||dirty||writing||document.hidden||$('modal')?.open)return;
+  if(!data||(!$('exit')&&data.policy.mode==='off')||reading||dirty||writing||document.hidden||$('modal')?.open)return;
   const old=data;
   reading=true;
   try{

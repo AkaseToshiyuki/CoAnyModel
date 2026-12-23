@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
-CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or let Codex route long inputs and batch work. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
+CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or use local rules to route large staged inputs. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
 
 ![CoAnyModel routing dashboard with a simulated model](docs/en.png)
 
@@ -39,8 +39,11 @@ The sidebar syncs settings on focus and checks for changes every six seconds whi
 
 ## Use it in Codex
 
-- **Manual** keeps unassigned tasks in Codex unless you explicitly delegate. Fixed stage assignments apply in either mode.
-- **Economy** routes batch tasks and longer inputs to configured role models. Short tasks and complex decisions stay in Codex by default. The routing preview uses local metadata.
+- **Disable plugin** in the header disables the local plugin in Codex, blocks new model requests, and stops routing and quota hooks. Already submitted requests may continue. Restart Codex to unload the tools, skill, hooks and sidebar. To restore access, run `Console.command`, `Console.cmd` or `sh console.sh` from the package, choose another mode and restart Codex.
+- **Manual** keeps unassigned tasks in Codex unless you explicitly delegate. Fixed assignments still apply.
+- **Maximum savings** has independent stage rules. By default Codex plans, assigns tasks and maintains conversation context. The other ten stages favor configured external roles, including short tasks, complex analysis, verification advice and final drafts. Review these rules when switching. Data restrictions and outbound approvals still apply. Only local tools can edit files and run commands.
+- **Economy** uses local keywords and file metadata. It never calls a model to classify the request. Without explicit assignments it skips exact lookups, small changes, inline inputs and uncertain tasks. The same threshold applies to batches.
+- **Intensive** defaults to both models working independently on the same authorized task across all 11 stages. Parallel jobs return immediately so Codex can continue, compare findings and synthesize one answer. Local actions run once. This uses more tokens. Separate rules let you choose a partner or keep individual stages in Codex. If a partner is unavailable, Codex continues locally and reports the gap.
 - Review and trust the plugin’s optional **UserPromptSubmit** and **PostToolUse** hooks in Codex to provide routing hints automatically. You can also ask for CoAnyModel directly. This plugin cannot enforce routing outside its own tools or replace native Codex subagents.
 
 Try a local preview first.
@@ -53,21 +56,23 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Economy and quota handoff
 
-Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default threshold is 4,000 characters for standard tasks. Lower effort only applies to eligible automatic work when the model is set to a higher level and supports low effort.
+The Economy hook looks for reviews, diagnostics, evidence extraction, summaries, synthesis and test design. Name files in the assigned role’s inbox with a short request such as “Review changes.diff for concurrency issues”. The hook checks metadata only, using a conservative lower bound of one character per four UTF-8 bytes and a combined ceiling of 115,000 bytes. Dispatch rechecks the task and character count from the snapshot. Preview uses the supplied metadata alone. Skipped tasks add no automatic routing instructions. Quota warnings and fixed assignments operate separately. Cache behavior, approvals, waits and verification can affect usage. Per-turn savings cannot be guaranteed.
+
+Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default threshold is 4,000 characters for standard and batch tasks. Lower effort only applies to eligible automatic work when the model is set to a higher level and supports low effort.
 
 ### Parallel work and timeouts
 
 Plan with `worker_route`, then submit up to 16 independent, authorized tasks through one `worker_batch` call. Keep each exact recipient and step. Approval covers the submitted batch. The plugin snapshots the material and rechecks routing, credentials, recipient and daily limits at dispatch. Preflight failure rejects the entire batch. Once admitted, items can finish independently. Results follow input order.
 
 - Queued items wait up to 120 seconds for capacity. Set `queue_seconds` from 1 to 600. Cancellation or expiry before dispatch consumes no call.
-- Automatic Economy requests use 180 seconds for fewer than 16,000 message characters, 300 seconds from 16,000 and 420 seconds from 48,000. Other requests default to 120 seconds. Connection setup uses up to 15 seconds of this budget. Override the request budget per model in the editor (1–600 seconds). Clear it to restore automatic selection.
-- `worker_analyze` and `worker_batch` initially wait up to 30 seconds. Set `seconds` from 0 to 175 for batches. Pass only pending IDs to `worker_wait` with `wait_all=true` and `seconds=175`. Continue with the same IDs while pending. An expired wait leaves work running. A request timeout closes the local connection but the provider may continue processing. There are no automatic retries. Close finished jobs with `worker_close`.
+- Automatic Intensive, Maximum savings and routine Economy requests use 180 seconds for fewer than 16,000 message characters, 300 seconds from 16,000 and 420 seconds from 48,000. Other requests default to 120 seconds. Connection setup uses up to 15 seconds of this budget. Override the request budget per model in the editor (1–600 seconds). Clear it to restore automatic selection.
+- `worker_analyze` and `worker_batch` support `one_shot=true` for standalone reports. Parallel jobs return immediately. Other one-shot calls wait up to 540 seconds and return when complete. Reusable jobs default to 30 seconds. Override either with `seconds` from 0 to 540. Pass only pending IDs to `worker_wait` with `wait_all=true` and `seconds=175`. Continue with the same IDs while pending. An expired wait leaves work running. A request timeout closes the local connection but the provider may continue processing. There are no automatic retries. One-shot calls discard input history and free the slot after full delivery. Up to 32 paged results stay in the process cache. Only reusable jobs require `worker_close`.
 
 After upgrading from older versions, fully restart Codex to load the new tools and check hook trust. From 0.3.7, processes detecting changed plugin files stop new dispatches and request a restart. The editor merges independent model changes, asks about conflicts and permits manual entry after temporary discovery failures. Authentication failures still require a corrected key.
 
 ## Task flow protection
 
-Under **Routing → Task flow protection**, independently set the remaining 5-hour and weekly percentages. Defaults are 5% and 2%. Either threshold is inclusive. Zero triggers at exhaustion, and 100 triggers whenever that window is reported. Turn off protection to disable interception. Hooks use the [Codex App Server](https://learn.chatgpt.com/docs/app-server) with a 30-second cache while protection is enabled. A known window can be retained until its reset if a refresh fails. A window never reported cannot trigger protection.
+Under **Routing → Task flow protection**, independently set the remaining 5-hour and weekly percentages. Defaults are 5% and 2%. Either threshold is inclusive. Zero triggers at exhaustion, and 100 triggers whenever that window is reported. Turn off protection to disable interception. Hooks use the [Codex App Server](https://learn.chatgpt.com/docs/app-server) with a 30-second cache while protection is enabled. Each window expires on reset or 120 seconds after its last successful reading, even during a partial refresh. A window never reported cannot trigger protection.
 
 The separate planning warning defaults to 90% used. It asks Codex to save the goal, plan, progress and acceptance criteria in per-project, per-session private plain-text files under `~/.config/codex-model-workers/.handoffs/`. Set this warning to zero to disable planning.
 

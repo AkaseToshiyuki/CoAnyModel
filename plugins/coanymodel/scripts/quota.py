@@ -94,32 +94,35 @@ def current(threshold,refresh=False,monitor=False,async_refresh=False):
     now=int(time.time())
     path=rt.ROOT/".quota.json"
     live=[]
+    seen={}
     try:
         cache=read(path)
         rows=cache["windows"]
-        live=[r for r in rows if r["reset"] and r["reset"]>now
-              and r["window"] in WINDOWS.values() and 0<=r["used"]<=100]
-        if not 0<=now-cache["at"]<(30 if monitor else TTL):
+        # Carrying a missing window through a partial refresh must not renew its age.
+        seen={r["window"]:cache.get("seen",{}).get(r["window"],cache["at"]) for r in rows}
+        live=[r for r in rows if r["window"] in WINDOWS.values() and 0<=r["used"]<=100
+              and (r["reset"] is None or r["reset"]>now)
+              and 0<=now-seen[r["window"]]<TTL]
+        if len(live)!=len(rows) or not 0<=now-cache["at"]<(30 if monitor else TTL):
             rows=None
-        elif any(r["reset"] is not None and r["reset"]<=now for r in rows):
-            rows=None
-    except (rt.Problem,OSError,ValueError,KeyError,TypeError):
+    except (rt.Problem,OSError,ValueError,KeyError,TypeError,AttributeError):
         rows=None
+        live=[]
     if rows is None and async_refresh and (threshold or monitor):
         background(threshold,monitor)
         rows=live
     if rows is None and refresh and (threshold or monitor):
         try:
             rows=normalize(probe(),now)
-            # Keep a previously reported window only until its known reset if a
-            # transient read omits it. A new reading for that window always wins.
-            if monitor:
-                present={r["window"] for r in rows}
-                rows.extend(r for r in live if r["window"] not in present)
-            io.save(path,json.dumps(dict(at=now,windows=rows)))
+            present={r["window"] for r in rows}
+            seen.update({name:now for name in present})
+            rows.extend(r for r in live if r["window"] not in present)
+            io.save(path,json.dumps(dict(at=now,windows=rows,
+                seen={r["window"]:seen[r["window"]] for r in rows})))
         except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
-            rows=live if monitor else []
-    rows=rows or []
+            rows=live
+    if rows is None:
+        rows=live
     return dict(windows=rows,near=bool(threshold and any(r["used"]>=threshold for r in rows)))
 
 

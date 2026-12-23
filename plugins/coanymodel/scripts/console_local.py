@@ -82,7 +82,9 @@ def _action(d):
     if op=="read":
         return snapshot()
     models,routes,policy=worker.config()
+    previous=policy["mode"]
     if op=="discover":
+        check(previous!="off","CoAnyModel 已关闭")
         base=d["base_url"].strip().rstrip("/")
         k=d.get("key","").strip()
         if d.get("editing"):
@@ -137,12 +139,12 @@ def _action(d):
         elif not editing:
             check(dest.hostname in ("localhost","127.0.0.1","::1"),"远程模型需要 API Key")
         models[alias]=m
-        if not editing and len(models)==1 and policy["mode"]=="manual":
+        if not editing and len(models)==1 and not routes:
             routes={role:alias for role in worker.ROLES}
     elif op=="remove":
         alias=d["alias"]
         check(alias in models,"找不到别名")
-        check("external:"+alias not in policy["rules"].values(),"请先解除该模型的固定分工并保存")
+        check(all("external:"+alias not in policy[k].values() for k in ("rules","max_rules","parallel_rules")),"请先解除该模型的固定分工并保存")
         dropped=models.pop(alias)
         routes={r:v for r,v in routes.items() if v!=alias}
     else:
@@ -163,6 +165,15 @@ def _action(d):
     if op=="model" and k:
         save(rt.ROOT/"keys"/m["key_file"],k)
     save(worker.CONFIG,raw)
+    if op=="policy" and (previous=="off")!=(policy["mode"]=="off"):
+        import activation
+        try:
+            activation.toggle(policy["mode"]!="off")
+        except (OSError,ValueError,RuntimeError):
+            if previous=="off":
+                doc["policy"]["mode"]="off"
+                save(worker.CONFIG,json.dumps(doc,ensure_ascii=False,indent=2))
+            raise Problem("无法同步 Codex 插件开关，请在插件设置中检查。")
     if op=="remove" or (op=="model" and editing and k):
         old=dropped.get("key_file")
         if old and old.startswith("k_") and len(old)==22 and not any(v.get("key_file")==old for v in models.values()):

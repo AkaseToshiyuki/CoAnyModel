@@ -6,16 +6,69 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 from server import config
 import quota
 import protection
+import routing as rt
+
+
+def routing_message(prompt,p,models,routes):
+    mode=p["mode"]
+    rules=rt.rules_for(p)
+    pins=[k+"="+v for k,v in rules.items() if v.startswith("external:")]
+    keep=",".join(k for k,v in rules.items() if v=="codex")
+    msg="CoAnyModel "+mode+". Codex only: "+(keep or "none")+". Required: "+(", ".join(pins) or "none")+". "
+    if mode=="off" or (mode=="manual" and not pins):
+        return ""
+    if p["daily_limit"]==0:
+        return "CoAnyModel paused. Report blocked pins." if pins else ""
+    if mode=="economy":
+        hint=rt.economy_hint(prompt,p,models,routes)
+        if hint:
+            stage,size=hint
+            alias=routes[rt.STAGES[stage][1]]
+            if protection.unavailable({alias:models[alias]},p,check_slots=True):
+                hint=None
+        if not hint:
+            if not pins:
+                return ""
+            msg+=f"Threshold {p['threshold']} characters. Apply explicit pins only via worker_route, intent=auto. "
+        else:
+            if not pins:
+                msg="CoAnyModel economy. "
+            msg+=(f"Local rule: stage={stage}, chars={size} minimum, access=staged, intent=auto. "
+                  "If authorized, worker_route once before reading, then worker_analyze or one worker_batch "
+                  "with filenames only, one_shot=true. Keep normal approval. Never reread or resend. "
+                  "Verify disputed details only. ")
+    elif mode=="intensive":
+        msg+=("For EVERY applicable stage including planning, verification and final drafting, run worker_route "
+              "with intent=auto. For parallel routes send the SAME authorized task and evidence to the named "
+              "recipient via worker_batch(one_shot=true, seconds=0). Keep normal approval. Immediately perform "
+              "your own independent work before worker_wait(wait_all=true, seconds=175). Compare both results, "
+              "check disagreements and synthesize one final response yourself. Never duplicate side effects. "
+              "If unavailable, continue locally and disclose missing coverage. Never resend. ")
+    elif mode=="maximum":
+        msg+=("Plan, assign and maintain conversation context. Delegate permitted work including short and complex tasks, "
+              "review, verification and final drafting. Do not redo the work. Only local tools can execute commands and edits. "
+              "Use worker_route once before reading, intent=auto, omit alias. Use one worker_batch for independent tasks "
+              "or worker_analyze for one. Keep normal approval. Standalone reports use one_shot=true, omit seconds, skip worker_close. "
+              "Pass staged filenames only. Never reread delegated sources. Verify disputed details. "
+              "Wait only on pending IDs via worker_wait(wait_all=true, seconds=175). Never resend. ")
+    return msg+"Keep private data local. Respect local-only requests."+(" Report blocked pins." if pins else "")
 
 
 def context(after=False):
     try:
-        models,_,p=config()
+        models,routes,p=config()
     except Exception:
         return "CoAnyModel configuration error. Do not delegate."
-    pins=[k+"="+v for k,v in p["rules"].items() if v.startswith("external:")]
+    if p["mode"]=="off":
+        return ""
     if not models:
         return ""
+    try:
+        event=json.load(sys.stdin.buffer)
+        if not isinstance(event,dict):
+            event={}
+    except (ValueError,OSError):
+        event={}
     state=protection.state(p)
     if p["protection"]:
         if state["active"]:
@@ -30,7 +83,6 @@ def context(after=False):
                         "if needed, then direct the user to the CoAnyModel protection panel.")
             key=None
             try:
-                event=json.load(sys.stdin.buffer)
                 key=protection.stage(event)
             except Exception:
                 pass
@@ -42,24 +94,10 @@ def context(after=False):
             reason+=("请在 CoAnyModel 面板载入草稿 "+key[:8]+"，确认后发送。"
                      if key else "请到 CoAnyModel 面板输入消息。")
             return {"decision":"block","reason":reason}
-    if p["mode"]=="manual" and not pins:
-        return ""
-    keep=",".join(k for k,v in p["rules"].items() if v=="codex")
-    msg="CoAnyModel "+p["mode"]+". Codex only: "+(keep or "none")+". Required: "+(", ".join(pins) or "none")+". "
-    if p["mode"]=="economy" and p["daily_limit"]!=0:
-        msg+=("For batches or "+str(p["threshold"])+" characters or more, use worker_route once BEFORE reading, "
-              "intent=auto, omit alias, bulk for batches. For independent external tasks use ONE worker_batch, "
-              "not serial worker_analyze calls. If unavailable on an older host, spawn each via worker_spawn before waiting. "
-              "Use worker_analyze for a single task. Keep normal approval. "
-              "For staged inputs pass filenames only. Never analyze in parallel or reopen the source. "
-              "Use literal_matches and verify only disputed details. Wait on pending IDs together via worker_wait(wait_all=true, seconds=175). Never resend. ")
-    msg+="Keep private data local. Respect local-only requests. Report blocked pins."
-    if after:
-        msg=""
+    msg="" if after else routing_message(event.get("prompt"),p,models,routes)
     if p["warn_at"]:
         try:
             if state["near"]:
-                event=json.load(sys.stdin.buffer)
                 ref=quota.prepare(event,state)
                 if ref and not (after and quota.read(quota.path_for(ref)).get("ready")):
                     msg+=(" Codex usage near limit. FIRST call worker_handoff with ref "+ref+

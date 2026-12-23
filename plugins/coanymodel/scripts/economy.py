@@ -8,11 +8,13 @@ GUIDANCE = (" Keep the answer concise. Cite each finding with a short distinctiv
 
 def settings(model, policy, step, chars=None):
     m=model.copy()
-    if policy["mode"]=="economy" and step.get("intent","auto")=="auto" and step.get("workload")!="complex":
+    complex_task=step.get("workload")=="complex"
+    if step.get("intent","auto")=="auto" and (policy["mode"] in ("maximum","intensive") or
+            (policy["mode"]=="economy" and not complex_task)):
         size=step.get("chars",0) if chars is None else chars
         m.setdefault("timeout",420 if size>=48000 else 300 if size>=16000 else 180)
         # Only downgrade an explicitly enabled effort. Never enable reasoning or raise it.
-        if policy["quick"] and m.get("reasoning_effort") in ("medium","high","xhigh","max"):
+        if policy["mode"]!="intensive" and not complex_task and policy["quick"] and m.get("reasoning_effort") in ("medium","high","xhigh","max"):
             if "low" in catalog.supported(catalog.endpoint(m["base_url"]).hostname,m):
                 m["reasoning_effort"]="low"
     return m

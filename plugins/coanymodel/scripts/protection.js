@@ -36,29 +36,37 @@ function protectionView(d){
   const selected=drafts.find(x=>x.key===$('pending').value)?.key||mostRecent;
   syncOptions('pending',drafts.map(x=>[x.key,x.key.slice(0,8)+' · '+new Date(x.created*1000).toLocaleString()]),selected);
   $('draftBox').hidden=!drafts.length;
-  if((active&&!lastActive||mostRecent&&lastDraft!==mostRecent)&&!inFlight&&!dirty&&!$('modal')?.open){
+  if(d.policy.auto_open&&d.policy.mode!=='off'&&(active&&!lastActive||mostRecent&&lastDraft!==mostRecent)&&!inFlight&&!dirty&&!$('modal')?.open){
     $('guardTab').click();
   }
   lastActive=active;lastDraft=mostRecent;
+}
+function lockChat(busy){
+  inFlight=busy;
+  for(const control of [picker,box,$('directSend'),$('newChat'),$('pending'),$('loadDraft'),$('removeDraft'),$('includePlan')])
+    control.disabled=busy;
+  if(!busy)protectionView(data);
 }
 $('loadDraft').onclick=async()=>{
   const key=$('pending').value;
   if(!key||inFlight)return;
   if((transcript.length||box.value)&&!confirm(tr('清空当前面板对话并载入草稿？')))return;
+  lockChat(true);
   try{
     const draft=await post('draft',{key,discard:false});
     resetChat();draftKey=key;originSession=draft.session||'';box.value=draft.text;
     $('savedPlan').value=draft.plan;$('planBox').hidden=!draft.plan;box.focus();
-  }catch(e){say(e.message)}
+  }catch(e){say(e.message)}finally{lockChat(false)}
 };
 $('removeDraft').onclick=async()=>{
   const key=$('pending').value;
   if(!key||inFlight)return;
+  lockChat(true);
   try{
     await post('draft',{key,discard:true});
     if(key===draftKey)resetChat();
     await syncView();
-  }catch(e){say(e.message)}
+  }catch(e){say(e.message)}finally{lockChat(false)}
 };
 picker.onchange=()=>{
   if(transcript.length||draftKey){
@@ -72,15 +80,16 @@ picker.onchange=()=>{
 picker.onfocus=()=>{picker.dataset.previous=picker.value};
 $('newChat').onclick=()=>{if(!inFlight)resetChat()};
 $('directSend').onclick=async()=>{
-  if(inFlight||!box.value.trim()||dirty&&!await flushSettings())return;
-  const m=data.models.find(m=>m.alias===picker.value);
-  if(!m||!m.destination||recipient&&m.destination!==recipient)return say('模型已变更，请新建对话');
-  const text=box.value.trim();
-  const prompt=(!transcript.length&&$('includePlan').checked?$('savedPlan').value+'\n\n':'')+text;
-  const messages=[...transcript,prompt];
-  inFlight=true;picker.disabled=box.disabled=$('directSend').disabled=$('newChat').disabled=true;
-  $('chatStatus').textContent='等待外部模型…';
+  if(inFlight||!box.value.trim())return;
+  lockChat(true);
   try{
+    if(dirty&&!await flushSettings())return;
+    const m=data.models.find(m=>m.alias===picker.value);
+    if(!m||!m.destination||recipient&&m.destination!==recipient)return say('模型已变更，请新建对话');
+    const text=box.value.trim();
+    const prompt=(!transcript.length&&$('includePlan').checked?$('savedPlan').value+'\n\n':'')+text;
+    const messages=[...transcript,prompt];
+    $('chatStatus').textContent='等待外部模型…';
     const r=await post('direct',{chat,origin:originSession,alias:m.alias,revision:data.revision,destination:m.destination,messages});
     transcript=[...messages,r.text];recipient=m.destination;
     appendMessage(tr('你'),prompt);appendMessage(r.model,r.text);
@@ -92,8 +101,7 @@ $('directSend').onclick=async()=>{
     }
   }catch(e){$('chatStatus').textContent=e.message}
   finally{
-    inFlight=false;picker.disabled=box.disabled=$('newChat').disabled=false;
-    protectionView(data);
+    lockChat(false);
     box.focus();syncView();
   }
 };

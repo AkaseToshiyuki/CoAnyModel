@@ -36,7 +36,10 @@ function updateModel(reset=true){
   if(m.max_output_tokens)desc.push('最大输出 '+m.max_output_tokens.toLocaleString());
   if(m.efforts?.length===0)desc.push('接口未开放思考强度');
   $('metadata').textContent=desc.join('  ·  ');
-  if(reset)$('context').value=m.context_length??'';
+  if(reset){
+    $('context').value=m.context_length??'';
+    delete $('context').dataset.manual;
+  }
   const max=Math.min(65536,m.max_output_tokens||65536,(m.context_length||2147483647)-1);
   $('tokens').max=Math.max(1,max);
   if(reset && !editing && (!$('tokens').dataset.changed || Number($('tokens').value)>max))
@@ -65,7 +68,7 @@ function schedule(){
   const wasPicked=$('manualId').hidden && !editing;
   invalidate();
   if(wasPicked)$('model').value='';
-  updateModel();
+  updateModel(false);
   const local=['localhost','127.0.0.1','[::1]'].includes(host());
   if(!host() || (!local && !$('key').value.trim() && !editing)){
     detected('填写地址和密钥后自动检测');
@@ -94,9 +97,9 @@ async function discover(){
     }
     $('choices').hidden=false;$('manualId').hidden=!!selected||!current;
     if(selected)$('model').value=selected.model;
-    updateModel(!!selected);
-    if(selected && editing && selected.model===editing.model && !selected.context_length)
-      $('context').value=editing.context_length??'';
+    const keepContext=$('context').dataset.manual||
+      (editing && selected?.model===editing.model && $('context').value!=='');
+    updateModel(!!selected&&!keepContext);
     detected('已发现 '+list.length+' 个模型'+(current&&!selected?'，当前 ID 未列出':''));
   }catch(e){
     if(request===epoch){
@@ -206,6 +209,7 @@ async function closeEditor(){
 }
 function bindControls(){
   document.querySelectorAll('.add').forEach(b=>b.onclick=()=>openEditor());
+  $('context').oninput=()=>{$('context').dataset.manual='yes'};
   $('tokens').oninput=()=>{$('tokens').dataset.changed='yes'};
   $('provider').onchange=()=>{
     $('base').value=bases[$('provider').selectedIndex];

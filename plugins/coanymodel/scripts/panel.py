@@ -99,7 +99,7 @@ def resource():
     before,local=html.split("<!-- local -->")
     _,after=local.split("<!-- /local -->")
     html=(before+after).replace("/* transport */",(HERE/"bridge.js").read_text(encoding="utf-8"))
-    html=html.replace("＋ 添加模型","管理模型与密钥 ↗").replace('<button id="exit">关闭服务</button>',"")
+    html=html.replace("＋ 添加模型","管理模型与密钥 ↗")
     html=html.replace("/* protection */",(HERE/"protection.js").read_text(encoding="utf-8"))
     html=html.replace("/* autosync */",(HERE/"sync.js").read_text(encoding="utf-8"))
     html=html.replace("/* locale */",(HERE/"locale.js").read_text(encoding="utf-8"))

@@ -292,9 +292,9 @@ class Integration(unittest.TestCase):
         self.set_policy(mode="economy",rules={"logs":"external:a","analysis":"codex"})
         n = len(self.http.received)
         cases = [("logs","restricted","bulk","blocked"),("logs","shareable","small","external"),
-                 ("review","shareable","bulk","external"),("review","shareable","complex","codex"),
+                 ("review","staged","bulk","external"),("review","shareable","complex","codex"),
                  ("analysis","shareable","bulk","codex"),("tests","shareable","small","codex"),
-                 ("review","shareable","standard","external"),("code","shareable","bulk","codex")]
+                 ("review","shareable","standard","codex"),("code","shareable","bulk","codex")]
         steps=[dict(stage=s,access=x,workload=l,chars=4200) for s,x,l,v in cases]
         self.assertEqual([r["route"] for r in self.tool("route",steps=steps)],[v for _,_,_,v in cases])
         self.tool("spawn",stage="analysis",task="x",alias="a",fail=True)
@@ -315,7 +315,11 @@ class Integration(unittest.TestCase):
         a=self.tool("analyze",stage="review",intent="auto",task="pinned")
         self.assertEqual(a["reported_model"],"mock-b")
         self.set_policy(mode="economy",threshold=2500)
-        b=self.tool("analyze",stage="tests",intent="auto",chars=2500,task="routed")
+        folder=self.path.parent/"inbox"/"b"
+        folder.mkdir(parents=True,exist_ok=True)
+        (folder/"boundary.txt").write_text("a"*2500)
+        b=self.tool("analyze",stage="tests",intent="auto",access="staged",inputs=["boundary.txt"],
+                    chars=2500,task="Design tests")
         self.assertEqual(b["alias"],"b")
         n = self.tool("usage")["calls"]
         self.assertGreaterEqual(n,2)
@@ -556,13 +560,13 @@ class Integration(unittest.TestCase):
         try:
             doc=json.loads(orig)
             doc["models"]["b"]["reasoning_effort"]="high"
-            doc["policy"]={"mode":"economy"}
+            doc["policy"]={"mode":"economy","threshold":2000}
             self.path.write_text(json.dumps(doc))
-            step=dict(stage="tests",workload="bulk",intent="auto",access="staged",alias="b")
+            step=dict(stage="tests",workload="bulk",chars=2180,intent="auto",access="staged",alias="b")
             plan=self.tool("route",steps=[step])[0]
             self.assertEqual(plan["route"],"external")
             n=len(self.http.received)
-            result=self.tool("analyze",inputs=[sample.name],task="Locate `check_marker`",
+            result=self.tool("analyze",inputs=[sample.name],task="Design tests for `check_marker`",
                              recipient=plan["recipient"],**step)
             self.assertEqual(result["status"],"completed")
             self.assertEqual(result["literal_matches"][0]["line"],2)
@@ -687,6 +691,123 @@ class Integration(unittest.TestCase):
         self.assertEqual([r["role"] for r in self.http.received[-1]["messages"]],["system","user","assistant","user"])
         self.assertNotIn(SECRET,json.dumps(result))
 
+
+    def test_29_one_shot_batch(self):
+        items=self.batch_items(["parallel left","parallel right"])
+        n=len(self.http.received)
+        result=self.tool("batch",tasks=items,one_shot=True)
+        self.assertEqual([j["text"] for j in result],["mock-a "+i["task"] for i in items])
+        self.assertTrue(all(j["released"] for j in result))
+        self.assertFalse({j["id"] for j in result}&{j["id"] for j in self.tool("list")})
+        self.assertEqual(len(self.http.received),n+2)
+
+    def test_30_one_shot_paging(self):
+        n=len(self.http.received)
+        j=self.tool("analyze",task="x"*3500,one_shot=True,alias="a")
+        self.assertEqual(j["next_offset"],3200)
+        self.assertNotIn("released",j)
+        self.tool("followup",id=j["id"],recipient=j["recipient"],task="extra",fail=True)
+        skip=self.tool("wait",ids=[j["id"]],offset=3501)[0]
+        self.assertNotIn("released",skip)
+        page=self.tool("wait",ids=[j["id"]],offset=3200)[0]
+        self.assertTrue(page["released"])
+        self.assertEqual(j["text"]+page["text"],"mock-a "+"x"*3500)
+        self.assertNotIn(j["id"],[r["id"] for r in self.tool("list")])
+        self.assertEqual(page,self.tool("wait",ids=[j["id"]],offset=3200)[0])
+        self.assertEqual(len(self.http.received),n+1)
+
+    def test_31_one_shot_pending_and_failure(self):
+        n=len(self.http.received)
+        jobs=self.tool("batch",tasks=self.batch_items(["delay wait","rate"]),one_shot=True,seconds=0)
+        self.assertTrue(all(j["status"]=="queued" for j in jobs))
+        rows=self.tool("wait",ids=[j["id"] for j in jobs],wait_all=True,seconds=10)
+        self.assertEqual([r["status"] for r in rows],["completed","failed"])
+        self.assertTrue(all(r["released"] for r in rows))
+        self.assertEqual(len(self.http.received),n+2)
+
+    def test_32_manual_staged_evidence(self):
+        folder=self.path.parent/"inbox"/"a"
+        folder.mkdir(parents=True,exist_ok=True)
+        (folder/"lines.txt").write_text("first\nmanual_marker",encoding="utf-8")
+        j=self.tool("analyze",task="Find `manual_marker`",alias="a",inputs=["lines.txt"],
+                    access="staged",intent="external",one_shot=True)
+        self.assertEqual(j["literal_matches"][0]["line"],2)
+
+    def test_33_cancel_queued_one_shot(self):
+        self.set_policy(parallel=1)
+        try:
+            n=len(self.http.received)
+            jobs=self.tool("batch",tasks=self.batch_items(["delay wait","skip"]),one_shot=True,seconds=0)
+            self.tool("cancel",id=jobs[1]["id"])
+            rows=self.tool("wait",ids=[j["id"] for j in jobs],wait_all=True,seconds=10)
+            self.assertEqual([r["status"] for r in rows],["completed","cancelled"])
+            self.assertTrue(all(r["released"] for r in rows))
+            self.assertEqual(len(self.http.received),n+1)
+        finally:
+            self.set_policy()
+
+
+    def test_35_intensive_and_economy_guard(self):
+        self.set_policy(mode="intensive")
+        try:
+            step=dict(stage="review",access="shareable",intent="auto",workload="small")
+            plan=self.tool("route",steps=[step])[0]
+            self.assertEqual(plan["route"],"parallel")
+            req=dict(step,recipient=plan["recipient"],task="delay independent review")
+            for jobs in (lambda:self.tool("batch",tasks=[req],one_shot=True),
+                         lambda:[self.tool("analyze",one_shot=True,**req)]):
+                job=jobs()[0]
+                self.assertTrue(job["parallel"])
+                self.assertIn(job["status"],("queued","running"))
+                result=self.tool("wait",ids=[job["id"]],seconds=10,wait_all=True)[0]
+                self.assertTrue(result["released"])
+                self.assertEqual(result["status"],"completed")
+                self.assertIn("independently",self.http.received[-1]["messages"][0]["content"])
+            self.set_policy(mode="economy")
+            n=len(self.http.received)
+            folder=self.path.parent/"inbox"/"a"
+            folder.mkdir(parents=True,exist_ok=True)
+            (folder/"small.diff").write_text("a"*99)
+            (folder/"large.diff").write_text("a"*48980)
+            step.update(access="staged",workload="bulk",chars=48980)
+            for name,task in (("small.diff","Review this code"),("large.diff","仅给文件名和行号"),
+                               ("large.diff","count matching lines"),("large.diff","unclear task")):
+                self.tool("analyze",**step,inputs=[name],task=task,fail=True)
+            self.assertEqual(len(self.http.received),n)
+        finally:
+            self.set_policy()
+
+    def test_34_maximum_dispatch_and_off_drain(self):
+        self.set_policy(mode="maximum",parallel=1)
+        try:
+            steps=[dict(stage="review",access="shareable",intent="auto",chars=10,workload=k)
+                   for k in ("small","complex")]
+            plans=self.tool("route",steps=steps)
+            self.assertEqual([p["route"] for p in plans],["external","external"])
+            jobs=self.tool("batch",tasks=[dict(s,task=s["workload"],recipient=p["recipient"])
+                for s,p in zip(steps,plans)],one_shot=True)
+            self.assertTrue(all(j["released"] and j["status"]=="completed" for j in jobs))
+            n=len(self.http.received)
+            jobs=self.tool("batch",tasks=self.batch_items(["delay dispatch","do not send"]),seconds=0)
+            for _ in range(150):
+                if len(self.http.received)>n:break
+                time.sleep(.01)
+            self.assertEqual(len(self.http.received),n+1)
+            # Replace atomically so background dispatch always sees a valid policy.
+            temp=self.path.with_suffix(".tmp")
+            doc=json.loads(self.path.read_text())
+            doc["policy"]["mode"]="off"
+            routing.platform.save(temp,json.dumps(doc))
+            temp.replace(self.path)
+            time.sleep(.85)
+            self.assertEqual(len(self.http.received),n+1)
+            self.tool("models",fail=True)
+            self.set_policy()
+            results=self.tool("wait",ids=[j["id"] for j in jobs],wait_all=True,seconds=5)
+            self.assertEqual([j["status"] for j in results],["completed","failed"])
+            for j in results:self.tool("close",id=j["id"])
+        finally:
+            self.set_policy()
 
 if __name__=="__main__":
     if hasattr(signal,"alarm"):signal.alarm(100)

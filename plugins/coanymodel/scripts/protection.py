@@ -17,6 +17,8 @@ HERE=Path(__file__).resolve().parent
 
 
 def state(policy,refresh=True,async_refresh=False):
+    if policy["mode"]=="off":
+        return dict(active=False,triggered=[],windows=[],near=False)
     enabled=policy["protection"]
     result=quota.current(policy["warn_at"],refresh=refresh,monitor=bool(enabled),async_refresh=async_refresh)
     limits={"5h":policy["protect5"],"7d":policy["protect7"]}
@@ -28,6 +30,8 @@ def state(policy,refresh=True,async_refresh=False):
 def unavailable(models,policy,usage=None,check_slots=False):
     """Local readiness only. Do not probe providers or reserve a billable call."""
     import server
+    if policy["mode"]=="off":
+        return "CoAnyModel 已关闭"
     limit=policy["daily_limit"]
     if limit==0:
         return "外部调用已暂停"

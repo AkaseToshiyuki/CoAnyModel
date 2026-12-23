@@ -136,7 +136,7 @@ class EconomyTests(unittest.TestCase):
 
     def test_matching_role_and_effort(self):
         models,routes,p=server.config()
-        step=dict(stage="logs",access="staged",workload="bulk",intent="auto",alias="sample")
+        step=dict(stage="logs",access="staged",workload="bulk",chars=20000,intent="auto",alias="sample")
         self.assertEqual(rt.decide(models,routes,p,step)["route"],"external")
         self.assertEqual(rt.decide(models,routes,p,dict(step,alias="other"))["route"],"blocked")
         model=models["sample"]
@@ -285,6 +285,175 @@ class EconomyTests(unittest.TestCase):
         with self.assertRaises(rt.Problem):
             protection.context("../foo")
 
+
+    def test_age_per_window(self):
+        path=rt.ROOT/".quota.json"
+        rows=[dict(window="5h",used=12,reset=self.now-1),dict(window="7d",used=99,reset=self.now+500)]
+        quota.io.save(path,json.dumps(dict(at=self.now-60,windows=rows)))
+        self.assertEqual(quota.current(90)["windows"],rows[1:])
+        with patch.object(quota,"probe",return_value={"rateLimits":{"primary":{
+                "windowDurationMins":300,"usedPercent":1,"resetsAt":self.now+3600}}}):
+            self.assertTrue(quota.current(90,True,True)["near"])
+            with patch.object(quota.time,"time",return_value=self.now+70):
+                self.assertFalse(quota.current(90,True,True)["near"])
+        quota.io.save(path,json.dumps(dict(at=self.now-3600,windows=rows)))
+        with patch.object(quota,"probe",side_effect=OSError):
+            self.assertFalse(quota.current(90,True,True)["near"])
+
+    def test_manual_warning(self):
+        self.doc["policy"].update(mode="manual",warn_at=90,auto_open=0)
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        quota.io.save(rt.ROOT/".quota.json",json.dumps(dict(at=self.now,windows=[
+            dict(window="5h",used=92,reset=self.now+600)])))
+        raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py")],
+               input=json.dumps(self.event).encode(),env=self.env,timeout=6)
+        self.assertIn(b"worker_handoff",raw)
+        self.assertNotIn(b"worker_route",raw)
+
+    def test_truncated_direct_stats(self):
+        reply=dict(text="partial",truncated=True,usage={"total_tokens":42})
+        alias="sample"
+        dest=rt.target(alias,server.config()[0][alias])
+        out=subprocess.CompletedProcess([],0,stdout=json.dumps(reply).encode())
+        with patch.object(resume.subprocess,"run",return_value=out):
+            with self.assertRaisesRegex(rt.Problem,"truncated"):
+                resume.request(alias,dest,[dict(role="user",content="test")])
+        self.assertEqual(rt.usage()["completed"],0)
+        self.assertEqual(rt.usage()["reported_tokens"],42)
+        self.assertEqual(rt.recent()[0]["error"],"truncated")
+
+    def test_wait_options(self):
+        self.assertEqual(server.wait_options({}),(False,30))
+        self.assertEqual(server.wait_options({"one_shot":True}),(True,540))
+        for a in ({"one_shot":1},{"seconds":True},{"seconds":541},{"seconds":-1}):
+            with self.assertRaises(rt.Problem):
+                server.wait_options(a)
+
+
+    def test_four_modes_and_pins(self):
+        models=server.config()[0];routes={role:"sample" for role in server.ROLES}
+        for mode in ("off","manual","economy","maximum"):
+            policy=rt.policy(dict(mode=mode),models)
+            def route(stage,**kwargs):
+                return rt.decide(models,routes,policy,dict(stage=stage,access="shareable",**kwargs))["route"]
+            self.assertEqual(route("plan",workload="bulk"),"codex")
+            for stage in rt.STAGES.keys()-{"plan"}:
+                for level in ("small","complex","standard"):
+                    self.assertEqual(route(stage,workload=level,chars=1),"external" if mode=="maximum" else "codex")
+                self.assertEqual(route(stage,intent="codex"),"codex")
+            self.assertEqual(route("logs",workload="bulk"),"external" if mode=="maximum" else "codex")
+            self.assertEqual(route("logs",intent="external"),"codex" if mode=="off" else "external")
+            self.assertEqual(rt.decide(models,routes,policy,dict(stage="review",access="restricted"))["route"],"codex")
+        policy=rt.policy(dict(mode="maximum",rules={"review":"codex"}),models)
+        self.assertEqual(route("review"),"codex")
+        policy=rt.policy(dict(mode="off",rules={"review":"external:sample"}),models)
+        self.assertEqual(route("review"),"codex")
+        model=dict(models["sample"],efforts=["low","high"])
+        effective=economy.settings(model,dict(policy,mode="maximum"),dict(workload="complex",chars=50000))
+        self.assertEqual((effective["reasoning_effort"],effective["timeout"]),("high",420))
+
+    def test_maximum_and_economy_hints(self):
+        quota.io.save(rt.ROOT/"inbox"/"sample"/"events.log","x"*20000)
+        self.event["prompt"]="诊断 events.log"
+        for mode in ("maximum","economy"):
+            self.doc["policy"].update(mode=mode,protection=0,warn_at=0)
+            quota.io.save(server.CONFIG,json.dumps(self.doc))
+            raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py")],
+                    input=json.dumps(self.event).encode(),env=self.env,timeout=6)
+            msg=json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("one_shot=true",msg)
+            self.assertIn("Keep normal approval",msg)
+            if mode=="maximum":
+                self.assertIn("Codex only: plan.",msg)
+                self.assertIn("final drafting",msg)
+                self.assertNotIn("4000",msg)
+            else:
+                self.assertIn("stage=logs, chars=5000",msg)
+
+    def test_local_gate(self):
+        self.doc["policy"].update(protection=0,warn_at=0)
+        self.doc["routes"]["reviewer"]="sample"
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        folder=rt.ROOT/"inbox"/"sample"
+        quota.io.save(folder/"events.log","x"*61003)
+        quota.io.save(folder/"changed.diff","x"*48980)
+        quota.io.save(folder/"tiny.log","x"*300)
+        def hook(prompt):
+            raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py")],
+                    input=json.dumps(dict(self.event,prompt=prompt)).encode(),env=self.env,timeout=6)
+            return json.loads(raw)
+        quota.io.save(folder/"review.diff","x"*48980)
+        for prompt in ["", "分析一下", "review.diff", "review a simple patch changed.diff", "审查这个小补丁 changed.diff", "诊断 tiny.log", "诊断 missing.log", "总结 " + "x"*60000,
+                       "仅限本地，分析根因 events.log", "从 events.log 提取唯一一条 DROPPED 的事件",
+                       "审查 changed.diff 仅给文件名、整数、原结果和新结果",
+                       "count matching lines in events.log", "review changed.diff and return only matching filenames",
+                       "筛查 events.log 的错误码", "找出重复项 events.log", "检查一下 events.log",
+                       "diagnose ../events.log", "查找日志 events.log", "诊断 events.log 并诊断 missing.log"]:
+            self.assertEqual(hook(prompt),{},prompt[:60])
+        msg=hook("请审查 changed.diff 中的跨模块并发问题 PRIVATE")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("stage=review",msg)
+        self.assertNotIn("PRIVATE",msg)
+        self.assertNotIn("changed.diff",msg)
+        self.assertFalse(rt.DB.exists())
+        self.doc["policy"]["parallel"]=1
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        with rt.claim_slot("sample",1,1):
+            self.assertEqual(hook("审查 changed.diff"),{})
+        self.doc["policy"]["mode"]="intensive"
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        msg=hook("a")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("seconds=0",msg)
+        self.assertIn("Compare both",msg)
+        self.assertNotIn("Never reread",msg)
+
+    def test_policy_matrix(self):
+        models=server.config()[0]
+        roles=dict.fromkeys(server.ROLES,"sample")
+        for mode in ("off","manual","economy","maximum","intensive"):
+            p=rt.policy({"mode":mode},models)
+            for stage in rt.STAGES:
+                for level in rt.LEVELS:
+                    for access in rt.ACCESS:
+                        for size in (0,3999,4000,60000):
+                            step=dict(stage=stage,workload=level,access=access,chars=size)
+                            expected="codex"
+                            if access!="restricted":
+                                if mode=="intensive":
+                                    expected="parallel"
+                                if mode=="maximum" and stage!="plan":
+                                    expected="external"
+                                if (mode=="economy" and stage in ("review","research","logs","analysis","summarize","tests")
+                                        and level in ("standard","bulk") and access=="staged" and size>=4000):
+                                    expected="external"
+                            self.assertEqual(rt.decide(models,roles,p,step)["route"],expected,(p["mode"],step))
+                            for routes,policy in (({},p),(roles,dict(p,daily_limit=0))):
+                                self.assertEqual(rt.decide(models,routes,policy,step)["route"],"codex")
+        p=rt.policy({"mode":"intensive","rules":{"review":"codex"},"parallel_rules":{"plan":"codex","logs":"external:sample"}},models)
+        self.assertEqual(rt.decide(models,roles,p,dict(stage="plan",access="staged"))["route"],"codex")
+        self.assertEqual(rt.decide(models,{},p,dict(stage="logs",access="staged"))["route"],"parallel")
+        self.assertEqual(rt.decide(models,roles,p,dict(stage="review",access="staged"))["route"],"parallel")
+
+    def test_off_no_tools_or_hooks(self):
+        self.doc["policy"].update(mode="off",rules={"review":"external:sample"})
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        for name in server.SPECS:
+            with self.assertRaisesRegex(rt.Problem,"已关闭"):
+                server.call(name,{})
+        with self.assertRaisesRegex(rt.Problem,"已关闭"):
+            resume.request("sample","",[])
+        for suffix in ([],["--after"]):
+            raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py"),*suffix],
+                    input=json.dumps(self.event).encode(),env=self.env,timeout=6)
+            self.assertEqual(json.loads(raw),{})
+        events=[dict(jsonrpc="2.0",id=i,method=m,params=args) for i,(m,args) in enumerate([
+            ("tools/list",{}),("resources/list",{}),("tools/call",{"name":"dashboard"}),
+            ("tools/call",{"name":"worker_models"})])]
+        raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"server.py")],
+            input=b"".join(json.dumps(e).encode()+b"\n" for e in events),env=self.env,timeout=6)
+        results=[json.loads(line)["result"] for line in raw.splitlines()]
+        self.assertEqual(results[:2],[{"tools":[]},{"resources":[]}])
+        self.assertTrue(all(r["isError"] for r in results[2:]))
+        self.assertEqual(rt.usage()["calls"],0)
 
 if __name__=="__main__":
     unittest.main(verbosity=2)

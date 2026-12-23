@@ -7,6 +7,7 @@ import platform_io as platform
 import os
 from pathlib import Path
 import sqlite3
+import stat
 from contextlib import closing
 import time
 
@@ -26,9 +27,10 @@ STAGES = {
     "final": ("结论与交付","analyst")
 }
 DEFAULT_RULES = {s:("codex" if s in ("plan","verify","final") else "auto") for s in STAGES}
+MAX_RULES={s:("codex" if s=="plan" else "auto") for s in STAGES}
 DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1,
                protection=1, protect5=5, protect7=2)
-LEVELS = ("small","standard","bulk","complex")
+LEVELS = ("small","standard","bulk","complex","exact")
 ACCESS = ("restricted","staged","shareable")
 
 
@@ -45,16 +47,31 @@ def check(value,message):
         raise Problem(message)
 
 
+def rules_for(policy):
+    if policy["mode"]=="intensive":
+        return policy["parallel_rules"]
+    return policy.get("max_rules",MAX_RULES) if policy["mode"]=="maximum" else policy["rules"]
+
+
 def policy(doc, models):
-    check(isinstance(doc,dict) and set(doc)<=set(DEFAULT),"Invalid policy")
+    check(isinstance(doc,dict) and set(doc)<=set(DEFAULT)|{"max_rules","parallel_rules"},"Invalid policy")
     p = {**DEFAULT,**doc}
-    check(p["mode"] in ("manual","economy"),"Invalid mode")
-    rules = p["rules"]
-    check(isinstance(rules,dict) and set(rules)<=set(STAGES),"Invalid stage")
-    check(all(isinstance(r,str) and (r in ("codex","auto") or
-          (r.startswith("external:") and r[9:] in models)) for r in rules.values()),
-          "Unknown or unavailable rule target. Check the model alias.")
-    p["rules"] = {**DEFAULT_RULES,**rules}
+    check(p["mode"] in ("off","manual","economy","maximum","intensive"),"Invalid mode")
+    parallel_default=dict.fromkeys(STAGES,"auto")
+    p.setdefault("parallel_rules",{})
+    for key,default in (("rules",DEFAULT_RULES),("max_rules",MAX_RULES),("parallel_rules",parallel_default)):
+        if key=="max_rules" and key not in p:
+            continue
+        rules=p[key]
+        check(isinstance(rules,dict) and set(rules)<=set(STAGES),"Invalid stage")
+        check(all(isinstance(r,str) and (r in ("codex","auto") or
+              (r.startswith("external:") and r[9:] in models)) for r in rules.values()),
+              "Unknown or unavailable rule target. Check the model alias.")
+        p[key]={**default,**rules}
+    # Maximum has its own editable rules. Inherit custom pins on first use.
+    if "max_rules" not in p:
+        p["max_rules"]={s:(MAX_RULES[s] if r==DEFAULT_RULES[s] else r) for s,r in p["rules"].items()}
+    p["max_rules"]["plan"]="codex"
     limit=p["daily_limit"]
     check(limit is None or type(limit) is int and 0<=limit<=9007199254740991,"Invalid daily_limit")
     for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,1),("auto_open",0,1),
@@ -67,6 +84,89 @@ def target(alias,m):
     return alias+" | "+m["model"]+" | "+m["base_url"].rstrip("/")+"/chat/completions"
 
 
+def exact_lookup(prompt):
+    """Cheap positive hints on short instructions only. Mixed requests need per-step classification."""
+    if not isinstance(prompt,str) or not prompt:
+        return False
+    prompt=prompt[:1800]+" "+prompt[-240:] if len(prompt)>2048 else prompt
+    if re.search(r"通读|深度审查|完整审查|深入分析|解释|根因|原因|为什么|归纳|综述|综合分析|修复|重构|架构|提出建议|设计方案|风险评估|"
+                 r"root cause|explain|diagnos|synthesi|summari[sz]|redesign|refactor|recommend",prompt,re.I):
+        return False
+    return bool(re.search(
+        r"(?:筛查|筛选|查找|找出|过滤|统计|提取).{0,24}(?:日志|补丁|报错|行号|重复|条数|数量|错误码)|"
+        r"(?:简单|小型|微小|单行|一行|小).{0,4}(?:改动|补丁|修改)|"
+        r"\b(?:tiny|small|simple|one.line) (?:patch|edit|change|diff)\b|"
+        r"(?:日志筛查|精确查找|去重|仅计数|简单筛查|唯一一条|精确匹配)|"
+        r"(?:统计|计数|筛出|过滤|查找|匹配|提取|列出|找出|定位|搜索|仅返回|只返回).{0,48}"
+        r"(?:行号|命中|条数|次数|出现|唯一|指定|字段|文件名|路径|错误码|行数|匹配行|ID\b|编号|列名|重复项)|"
+        r"(?:只|仅)(?:给出?|需|要|列出|输出).{0,16}(?:文件名|行号|路径|编号|计数|字段值)|"
+        r"\b(?:grep|rg -[in]|awk|wc -l|jq -r)\b|"
+        r"\b(?:count|extract|find|list|match|return only)\b.{0,64}\b(?:occurrences?|lines?|filenames?|"
+        r"fields?|ids?|duplicates?|records?|rows?|unique|only|matching|exact)\b",prompt,re.I))
+
+
+# Only tasks with a likely short answer and avoidable source reading qualify.
+# Unknown work, long inline prompts and bulk labels alone never qualify.
+ECONOMY_TASKS=(
+    ("review", r"代码审查|审查|审阅|审计|\breview\b|\baudit\b"),
+    ("logs", r"故障归因|根因|诊断|排查|日志分析|root cause|diagnos"),
+    ("research",r"证据提取|提取证据|文献综述|extract evidence|literature review"),
+    ("summarize",r"摘要|总结|概括|梳理|归纳|综述|summari[sz]|synthesi"),
+    ("analysis",r"趋势分析|综合分析|比较差异|对比分析|analy[sz]e trends|compare findings"),
+    ("tests",r"测试设计|设计测试|测试缺口|test gaps|design tests"),
+)
+
+
+INBOX_NAME=re.compile(r"(?<![\w./\\-])[\w-][\w.-]{0,174}\.(?:diff|patch|txt|log|md|csv|tsv)(?![\w.])",re.I)
+
+
+def economy_stage(prompt):
+    if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2048:
+        return None
+    if re.search(r"禁止外发|不要外发|不外发|仅限本地|仅用本地|本地处理|不要分流|不分流|仅用.{0,5}codex|"
+                 r"local.only|do not (?:share|send|delegate)|codex only|全文翻译|逐行翻译|重写全文",prompt,re.I):
+        return None
+    prompt=INBOX_NAME.sub(" ",prompt)
+    if exact_lookup(prompt):
+        return None
+    for stage,pattern in ECONOMY_TASKS:
+        if re.search(pattern,prompt,re.I):
+            return stage
+    return None
+
+
+def economy_hint(prompt,p,models,routes):
+    """Return only stage and a conservative UTF-8 length bound. No file reads."""
+    stage=economy_stage(prompt)
+    if not stage or p["rules"][stage]!="auto":
+        return None
+    alias=routes.get(STAGES[stage][1])
+    if alias not in models:
+        return None
+    names=list(dict.fromkeys(INBOX_NAME.findall(prompt)))
+    if not 1<=len(names)<=8:
+        return None
+    folder=ROOT/"inbox"/alias
+    size=0
+    try:
+        if platform.linked(folder.parent) or platform.linked(folder):
+            return None
+        for name in names:
+            path=folder/name
+            info=path.lstat()
+            if (platform.linked(path) or not stat.S_ISREG(info.st_mode) or info.st_nlink!=1
+                    or not platform.WINDOWS and info.st_uid!=os.getuid()):
+                return None
+            size+=info.st_size
+    except OSError:
+        return None
+    # Even four-byte code points and optional BOMs must clear the threshold.
+    minimum=(size-3*len(names)+3)//4
+    if minimum>=p["threshold"] and size<=115000:
+        return stage,minimum
+    return None
+
+
 def decide(models,routes,p,a):
     """Called both when planning and immediately before any outbound request."""
     stage = a.get("stage")
@@ -77,17 +177,20 @@ def decide(models,routes,p,a):
     check(stage in STAGES and level in LEVELS and access in ACCESS
           and intent in ("auto","codex","external"),"Unknown stage, workload, access or intent")
     check(type(size) is int and 0<=size<=100000000,"Invalid character estimate")
+    parallel=p["mode"]=="intensive"
     role = STAGES[stage][1]
-    rule = p["rules"][stage]
+    rule = rules_for(p)[stage]
     pinned = rule.startswith("external:")
     alias = a.get("alias")
     check(alias is None or isinstance(alias,str),"Invalid model alias")
     def result(action,reason,**extra):
         return dict(stage=stage,route=action,rule=rule,reason=reason,**extra)
+    if p["mode"]=="off":
+        return result("codex","CoAnyModel 已关闭")
     if rule=="codex":
         return result("codex","固定由 Codex 完成")
     if access=="restricted" or intent=="codex":
-        if pinned:
+        if pinned and not parallel:
             return result("blocked","固定外部分工与本轮限制冲突，需调整规则或范围")
         return result("codex","本轮仅限 Codex" if intent=="codex" else "材料未获外发授权")
     if pinned and alias and alias!=rule[9:]:
@@ -102,17 +205,29 @@ def decide(models,routes,p,a):
     else:
         if p["mode"]=="manual":
             return result("codex","手动模式，未指定外部处理")
-        if level in ("small","complex"):
-            return result("codex","短任务或复杂判断保留给 Codex")
-        if level!="bulk" and size<p["threshold"]:
-            return result("codex","输入量低于节流阈值")
-        reason = "批量任务或输入量达到节流阈值"
+        if parallel:
+            reason="Codex 与后端独立处理，最后由 Codex 汇总"
+        elif p["mode"]=="maximum":
+            reason="最大节约，优先外部处理"
+        else:
+            if level=="exact":
+                return result("codex","精确筛查，优先本地处理")
+            if level in ("small","complex"):
+                return result("codex","短任务或复杂判断保留给 Codex")
+            if access!="staged" or stage not in {key for key,_ in ECONOMY_TASKS}:
+                return result("codex","仅分流已暂存的大型分析任务")
+            if size<p["threshold"]:
+                return result("codex","输入量低于节流阈值")
+            reason = "输入量达到节流阈值"
     alias = alias or routes.get(role)
-    strict = pinned or intent=="external"
+    strict = not parallel and (pinned or intent=="external")
     if not alias or alias not in models:
         return result("blocked" if strict else "codex","未配置对应模型")
     if p["daily_limit"]==0:
         return result("blocked" if strict else "codex","已暂停外部调用")
+    if parallel:
+        return result("parallel","Codex 与后端独立处理，最后由 Codex 汇总",
+                      alias=alias,recipient=target(alias,models[alias]),role=role)
     return result("external",reason,alias=alias,recipient=target(alias,models[alias]),role=role)
 
 
@@ -229,8 +344,9 @@ def error_code(message):
     if re.match(r"API HTTP [1-5][0-9]{2}\b",message):
         return message[4:12]
     for prefix,label in (("API timeout","timeout"),("Time limit","timeout"),
-                         ("Cannot reach","network"),("Worker exited","exit"),
-                         ("No final text","empty"),("Could not start","launch"),
+                         ("DNS lookup","dns"),("TLS connection","tls"),("Connection closed","disconnect"),
+                         ("Connection refused","refused"),("Cannot reach","network"),("Worker exited","exit"),
+                         ("No final text","empty"),("Output truncated","truncated"),("Could not start","launch"),
                          ("Plugin updated","reload")):
         if message.startswith(prefix):
             return label
