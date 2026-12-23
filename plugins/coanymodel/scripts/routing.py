@@ -123,7 +123,8 @@ INBOX_NAME=re.compile(r"(?<![\w./\\-])[\w-][\w.-]{0,174}\.(?:diff|patch|txt|log|
 def economy_stage(prompt):
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2048:
         return None
-    if re.search(r"禁止外发|不要外发|不外发|仅限本地|仅用本地|本地处理|不要分流|不分流|仅用.{0,5}codex|"
+    if re.search(r"禁止读取|不要读|不要打开|不读取|仅预演|do not (?:read|open)|preview only|"
+                 r"禁止外发|不要外发|不外发|仅限本地|仅用本地|本地处理|不要分流|不分流|仅用.{0,5}codex|"
                  r"local.only|do not (?:share|send|delegate)|codex only|全文翻译|逐行翻译|重写全文",prompt,re.I):
         return None
     prompt=INBOX_NAME.sub(" ",prompt)

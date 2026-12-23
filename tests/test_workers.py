@@ -809,6 +809,34 @@ class Integration(unittest.TestCase):
         finally:
             self.set_policy()
 
+    def test_36_preplanned_single_call(self):
+        folder=self.path.parent/"inbox"/"a"
+        folder.mkdir(parents=True,exist_ok=True)
+        (folder/"changes.txt").write_text("start\nspecial anchor\nend\n"+"x"*20000)
+        self.set_policy(mode="economy")
+        try:
+            n=len(self.http.received)
+            raw=subprocess.check_output([sys.executable,"-I","-B",str(SERVER.parent/"hook.py")],
+                    env=dict(os.environ,HOME=self.tmp.name,USERPROFILE=self.tmp.name),
+                    input=b'{"prompt":"Review changes.txt"}')
+            msg=json.loads(raw)["hookSpecificOutput"]["additionalContext"]
+            self.assertNotIn("worker_route",msg)
+            self.assertNotIn(SECRET,msg)
+            self.assertIn("worker_analyze",msg)
+            target=json.JSONDecoder().raw_decode(msg.split("recipient=",1)[1])[0]
+            args=dict(task="Review the `special anchor`",recipient=target,inputs=["changes.txt"],
+                      access="staged",stage="review",intent="auto",chars=5000,one_shot=True)
+            self.tool("analyze",**dict(args,recipient=target+"-changed"),fail=True)
+            self.assertEqual(len(self.http.received),n)
+            result=self.tool("analyze",**args)
+            self.assertEqual(result["status"],"completed")
+            self.assertIn("1 start",result["literal_matches"][0]["context"])
+            self.assertEqual(len(self.http.received),n+1)
+            self.assertNotIn("recipient",result)
+            self.assertEqual(self.http.received[-1]["messages"][-1]["content"].count("special anchor"),2)
+        finally:
+            self.set_policy()
+
 if __name__=="__main__":
     if hasattr(signal,"alarm"):signal.alarm(100)
     unittest.main(verbosity=2)

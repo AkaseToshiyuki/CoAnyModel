@@ -34,7 +34,7 @@ timer=threading.Timer(35,proc.kill)
 timer.daemon=True
 timer.start()
 try:
-    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.7"}},1)
+    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.8"}},1)
     rpc("initialized",{},0)
     existing = settings(2)
     path = "plugins."+name+".mcp_servers.coanymodel.tools."

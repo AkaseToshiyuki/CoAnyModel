@@ -24,7 +24,7 @@ window.addEventListener('message',e=>{
   pending.delete(m.id);clearTimeout(h.timer);
   if(m.error)h.reject(Error(m.error.message));else h.resolve(m.result);
 });
-const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.7'},appCapabilities:{},protocolVersion:'2026-01-26'})
+const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.8'},appCapabilities:{},protocolVersion:'2026-01-26'})
   .then(()=>send({method:'ui/notifications/initialized',params:{}}));
 async function post(op,extra={}){
   await ready;

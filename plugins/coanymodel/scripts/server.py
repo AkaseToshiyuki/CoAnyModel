@@ -39,7 +39,7 @@ JOBS = {}
 PAGES = {}
 ACTIVE = {"queued", "running", "cancelling"}
 STOPPING = False
-VERSION="0.3.7"
+VERSION="0.3.8"
 RELOAD="CoAnyModel 已更新，请重启 Codex 加载新版。Restart Codex to reload CoAnyModel."
 
 
@@ -245,6 +245,11 @@ def public(job, offset=0, limit=1600):
         text = job["text"]
         result.update(text=text[offset:offset+limit], offset=offset, total_chars=len(text),
                       next_offset=offset+limit if offset+limit<len(text) else None)
+    if job.get("_indexed") and job.get("one_shot") and job["status"]=="completed":
+        # Keep the result, model identity, usage and pagination. Routing and
+        # timings are already captured in the local activity log.
+        for field in ("recipient","access","role","queue_ms","turn","timeout_s"):
+            result.pop(field,None)
     return result
 
 
@@ -328,6 +333,8 @@ def collect(job, proc, request):
     blocks=job.pop("_sources",[])
     if blocks and "text" in result:
         result["literal_matches"]=economy.evidence(result["text"],blocks)
+        if job.get("_indexed") and job.get("one_shot"):
+            economy.contextualize(result["literal_matches"],blocks)
     with LOCK:
         job["elapsed_ms"]=round((time.monotonic()-job["_started"])*1000)
         job.pop("_proc",None)
@@ -390,21 +397,22 @@ def prepare(args, prior=None, session=""):
         check(len(task)<=1600,"Use short instructions with staged data")
     sources=[]
     task += material(alias,args.get("inputs",[]),sources)
-    if (policy["mode"]=="economy" and decision["rule"]=="auto"
-            and step.get("intent","auto")=="auto" and not prior):
+    indexed=(policy["mode"]=="economy" and decision["rule"]=="auto"
+             and step.get("intent","auto")=="auto" and not prior)
+    if indexed:
         check(rt.economy_stage(args["task"])==step["stage"], "Automatic task does not match the local stage")
         check(len({x["name"] for x in sources})==len(sources),"Duplicate input")
         step["chars"]=sum(len(x["text"]) for x in sources)
         check(step["chars"]>=policy["threshold"],"Staged input below economy threshold")
     compact=policy["mode"] in ("economy","maximum") and step.get("intent","auto")=="auto" and not prior
     if compact and sources:
-        history[0]["content"]+=economy.GUIDANCE
+        history[0]["content"]+=economy.REPORT if indexed else economy.GUIDANCE
     messages = history + [{"role":"user","content":task}]
     size=sum(len(x["content"]) for x in messages)
     check(size<=LIMIT, "Conversation exceeds 120000 characters")
     m=models[alias]
     return dict(id=ident,role=role,alias=alias,requested_model=m["model"],status="queued",
-                _session=session,_parallel=parallel,_compact=compact,_sources=sources,_step=step,
+                _session=session,_parallel=parallel,_indexed=indexed,_compact=compact,_sources=sources,_step=step,
                 stage=step["stage"],recipient=decision["recipient"],access=step["access"],
                 turn=(prior["turn"]+1 if prior else 1),_settings=m,_messages=messages,
                 _chars=size,_queued=time.monotonic())
@@ -569,7 +577,7 @@ SPECS["worker_analyze"] = (
     "If still running use worker_wait with the returned id. Do not resend.",
     {**SPECS["worker_spawn"][1],**WAIT_OPTIONS}, SPECS["worker_spawn"][2])
 SPECS["worker_batch"]=(
-    "Send independent approved tasks concurrently. Use each exact worker_route recipient. "
+    "Send independent approved tasks concurrently. Use exact recipients from the local hook or worker_route. "
     "Results follow input order. Parallel mode returns immediately for independent Codex work. For queued/running IDs use worker_wait with wait_all=true. Never resend.",
     {"tasks":{"type":"array","minItems":1,"maxItems":16,"items":{
         "type":"object","properties":SPECS["worker_spawn"][1],"required":SPECS["worker_spawn"][2],

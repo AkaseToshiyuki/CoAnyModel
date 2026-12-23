@@ -3,13 +3,14 @@ import json
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from server import config
+from server import config, plan
+import local_index
 import quota
 import protection
 import routing as rt
 
 
-def routing_message(prompt,p,models,routes):
+def routing_message(prompt,p,models,routes,cwd=None):
     mode=p["mode"]
     rules=rt.rules_for(p)
     pins=[k+"="+v for k,v in rules.items() if v.startswith("external:")]
@@ -20,23 +21,31 @@ def routing_message(prompt,p,models,routes):
     if p["daily_limit"]==0:
         return "CoAnyModel paused. Report blocked pins." if pins else ""
     if mode=="economy":
+        if not pins:
+            local=local_index.local_hint(prompt,cwd,p,models,routes)
+            if local:
+                return local
         hint=rt.economy_hint(prompt,p,models,routes)
         if hint:
             stage,size=hint
-            alias=routes[rt.STAGES[stage][1]]
-            if protection.unavailable({alias:models[alias]},p,check_slots=True):
-                hint=None
-        if not hint:
-            if not pins:
-                return ""
-            msg+=f"Threshold {p['threshold']} characters. Apply explicit pins only via worker_route, intent=auto. "
-        else:
-            if not pins:
-                msg="CoAnyModel economy. "
-            msg+=(f"Local rule: stage={stage}, chars={size} minimum, access=staged, intent=auto. "
-                  "If authorized, worker_route once before reading, then worker_analyze or one worker_batch "
-                  "with filenames only, one_shot=true. Keep normal approval. Never reread or resend. "
-                  "Verify disputed details only. ")
+            step=dict(stage=stage,chars=size,access="staged",intent="auto")
+            decision=plan(models,routes,p,step)
+            if decision["route"]=="external":
+                alias=decision["alias"]
+                if not protection.unavailable({alias:models[alias]},p,check_slots=True):
+                    if not pins:
+                        msg="CoAnyModel economy. "
+                    recipient=json.dumps(decision["recipient"],ensure_ascii=False)
+                    if len(recipient)>512 or not decision["recipient"].isprintable():
+                        return ""
+                    return msg+(f"Local plan: stage={stage}, chars={size}, access=staged, intent=auto, "
+                                f"recipient={recipient}. If authorized, call worker_analyze directly once "
+                                "with one_shot=true, inputs=named files and the short original task. "
+                                "Keep normal approval. No extra routing call, parallel reading, retry or close. "
+                                "Use returned evidence. Check only material gaps. Respect local-only requests.")
+        if not pins:
+            return ""
+        msg+=f"Threshold {p['threshold']} characters. Apply explicit pins only via worker_route, intent=auto. "
     elif mode=="intensive":
         msg+=("For EVERY applicable stage including planning, verification and final drafting, run worker_route "
               "with intent=auto. For parallel routes send the SAME authorized task and evidence to the named "
@@ -94,7 +103,12 @@ def context(after=False):
             reason+=("请在 CoAnyModel 面板载入草稿 "+key[:8]+"，确认后发送。"
                      if key else "请到 CoAnyModel 面板输入消息。")
             return {"decision":"block","reason":reason}
-    msg="" if after else routing_message(event.get("prompt"),p,models,routes)
+    msg=""
+    if not after:
+        try:
+            msg=routing_message(event.get("prompt"),p,models,routes,event.get("cwd"))
+        except (rt.Problem,OSError,ValueError):
+            pass  # Routing hints must not interfere with independent quota warnings.
     if p["warn_at"]:
         try:
             if state["near"]:

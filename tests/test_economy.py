@@ -12,6 +12,8 @@ from unittest.mock import patch
 SCRIPTS=Path(__file__).resolve().parents[1]/"plugins/coanymodel/scripts"
 sys.path.insert(0,str(SCRIPTS))
 import economy
+import hook
+import local_index
 import quota
 import resume_external as resume
 import routing as rt
@@ -405,6 +407,48 @@ class EconomyTests(unittest.TestCase):
         self.assertIn("seconds=0",msg)
         self.assertIn("Compare both",msg)
         self.assertNotIn("Never reread",msg)
+
+    def test_index_repetitive_and_private(self):
+        folder=rt.ROOT/"inbox"/"sample"
+        lines=[f"t={i} route=PUBLIC job=77 result=ok ptr=DEMO_CANARY" for i in range(210)]
+        lines[132]="t=132 event=restart value=PRIVATE_CANARY"
+        quota.io.save(folder/"example.log","\n".join(lines))
+        m,r,p=server.config()
+        msg=hook.routing_message("诊断 example.log",p,m,r,str(folder))
+        self.assertIn("133",msg)
+        self.assertNotIn("CANARY",msg)
+        self.assertNotIn("worker_",msg)
+        self.assertNotIn("example.log",msg)
+        for prompt in ("诊断 example.log 禁止读取","诊断 example.log 仅预演"):
+            with patch.object(server,"material",side_effect=AssertionError):
+                self.assertEqual(hook.routing_message(prompt,p,m,r,str(folder)),"")
+        with patch.object(server,"material",side_effect=AssertionError):
+            self.assertFalse(local_index.local_hint("诊断 example.log",str(self.home),p,m,r))
+            self.assertFalse(local_index.local_hint("诊断 ../example.log",str(folder),p,m,r))
+            self.assertFalse(local_index.local_hint("通读并诊断 example.log",str(folder),p,m,r))
+            self.assertFalse(local_index.local_hint("诊断 example.log and more.log",str(folder),p,m,r))
+        self.assertFalse(rt.DB.exists())
+
+    def test_index_outlier_shapes(self):
+        rows=["--- a/mod%d.py\n+++ b/mod%d.py\n-a < 9\n+a < 8"%(i,i) for i in range(55)]
+        rows[10]=rows[10].replace("+a <","+a <=")
+        self.assertEqual(local_index.candidates("\n".join(rows),".diff","review"),[[1,4],[41,44]])
+        self.assertEqual(local_index.candidates("\n".join(rows),".diff","full review"),[])
+        self.assertEqual(local_index.candidates("hello\n"*800,".log","log"),[])
+        self.assertEqual(local_index.candidates(("z"*3000+"\n")*50,".log","log"),[])
+        prose=[f"{i} group{chr(65+i%15)} sales reps closed the month with updated volume of {i}." for i in range(100)]
+        prose[52]="A pending invoice needs attention."
+        self.assertIn([53,53],local_index.candidates("\n".join(prose),".txt","summary"))
+
+    def test_unique_context_budget(self):
+        text="repeat abc\nrepeat abc\nstart\nunique match\nend"
+        blocks=[dict(name="in.txt",text=text)]
+        hits=economy.evidence("See `repeat abc` and `unique match`",blocks)
+        economy.contextualize(hits,blocks)
+        self.assertTrue(hits[0]["ambiguous"])
+        self.assertNotIn("context",hits[0])
+        self.assertEqual(hits[1]["context"],"3 start\n5 end")
+        self.assertLessEqual(sum(len(h.get("context","")) for h in hits),1100)
 
     def test_policy_matrix(self):
         models=server.config()[0]

@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.7
+# CoAnyModel 0.3.8
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -42,7 +42,7 @@ The sidebar syncs settings on focus and checks for changes every six seconds whi
 - **Disable plugin** in the header disables the local plugin in Codex, blocks new model requests, and stops routing and quota hooks. Already submitted requests may continue. Restart Codex to unload the tools, skill, hooks and sidebar. To restore access, run `Console.command`, `Console.cmd` or `sh console.sh` from the package, choose another mode and restart Codex.
 - **Manual** keeps unassigned tasks in Codex unless you explicitly delegate. Fixed assignments still apply.
 - **Maximum savings** has independent stage rules. By default Codex plans, assigns tasks and maintains conversation context. The other ten stages favor configured external roles, including short tasks, complex analysis, verification advice and final drafts. Review these rules when switching. Data restrictions and outbound approvals still apply. Only local tools can edit files and run commands.
-- **Economy** uses local keywords and file metadata. It never calls a model to classify the request. Without explicit assignments it skips exact lookups, small changes, inline inputs and uncertain tasks. The same threshold applies to batches.
+- **Economy** uses local keywords, metadata and a bounded index of repeated lines. It never calls a model to classify the request. Without explicit assignments it skips exact lookups, small changes, inline inputs and uncertain tasks. The same threshold applies to batches.
 - **Intensive** defaults to both models working independently on the same authorized task across all 11 stages. Parallel jobs return immediately so Codex can continue, compare findings and synthesize one answer. Local actions run once. This uses more tokens. Separate rules let you choose a partner or keep individual stages in Codex. If a partner is unavailable, Codex continues locally and reports the gap.
 - Review and trust the plugin’s optional **UserPromptSubmit** and **PostToolUse** hooks in Codex to provide routing hints automatically. You can also ask for CoAnyModel directly. This plugin cannot enforce routing outside its own tools or replace native Codex subagents.
 
@@ -56,13 +56,17 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Economy and quota handoff
 
-The Economy hook looks for reviews, diagnostics, evidence extraction, summaries, synthesis and test design. Name files in the assigned role’s inbox with a short request such as “Review changes.diff for concurrency issues”. The hook checks metadata only, using a conservative lower bound of one character per four UTF-8 bytes and a combined ceiling of 115,000 bytes. Dispatch rechecks the task and character count from the snapshot. Preview uses the supplied metadata alone. Skipped tasks add no automatic routing instructions. Quota warnings and fixed assignments operate separately. Cache behavior, approvals, waits and verification can affect usage. Per-turn savings cannot be guaranteed.
+The Economy hook looks for reviews, diagnostics, evidence extraction, summaries, synthesis and test design. Name files in the assigned role’s inbox with a short request such as “Review changes.diff for concurrency issues”. The initial size check uses metadata, with a conservative lower bound of one character per four UTF-8 bytes and a combined ceiling of 115,000 bytes. Dispatch rechecks the task and character count from the snapshot. Preview uses the supplied metadata alone. Exact lookups stay local. Some requests receive only a list of candidate line numbers. Quota warnings and fixed assignments operate separately. Cache behavior, approvals, waits and verification can affect usage. Per-turn savings cannot be guaranteed.
+
+When the working directory is the configured inbox and the request names one file (4,096–115,000 bytes), Economy can scan it locally for repeated patterns. It groups similar log lines, prose and repeated patch sections. A small index of outliers and representative line numbers helps Codex inspect the file in one local read. This index contains no source text, is never saved and is only a sample. A full review bypasses sampling. No external request or approval is needed for the index.
+
+For eligible work the prompt hook plans locally and provides the configured recipient. An authorized one-shot task can go straight to `worker_analyze` with normal approval. The server rejects a changed recipient and checks permissions, limits and actual file lengths again. The hook itself never calls a model. Automatic one-shot results can include small source windows for unique matches and mark ambiguous ones. Inspect material gaps before relying on the report.
 
 Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default threshold is 4,000 characters for standard and batch tasks. Lower effort only applies to eligible automatic work when the model is set to a higher level and supports low effort.
 
 ### Parallel work and timeouts
 
-Plan with `worker_route`, then submit up to 16 independent, authorized tasks through one `worker_batch` call. Keep each exact recipient and step. Approval covers the submitted batch. The plugin snapshots the material and rechecks routing, credentials, recipient and daily limits at dispatch. Preflight failure rejects the entire batch. Once admitted, items can finish independently. Results follow input order.
+If the hook has not supplied exact recipients, plan with `worker_route`. Submit up to 16 independent, authorized tasks through one `worker_batch` call. Keep each exact recipient and step. Approval covers the submitted batch. The plugin snapshots the material and rechecks routing, credentials, recipient and daily limits at dispatch. Preflight failure rejects the entire batch. Once admitted, items can finish independently. Results follow input order.
 
 - Queued items wait up to 120 seconds for capacity. Set `queue_seconds` from 1 to 600. Cancellation or expiry before dispatch consumes no call.
 - Automatic Intensive, Maximum savings and routine Economy requests use 180 seconds for fewer than 16,000 message characters, 300 seconds from 16,000 and 420 seconds from 48,000. Other requests default to 120 seconds. Connection setup uses up to 15 seconds of this budget. Override the request budget per model in the editor (1–600 seconds). Clear it to restore automatic selection.

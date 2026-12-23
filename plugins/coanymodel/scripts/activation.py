@@ -47,7 +47,7 @@ def toggle(enabled):
                 config=rpc("config/read",{"excludeOrigins":True},seq)["config"]
                 return (config.get("plugins") or {}).get(PLUGIN)
 
-            rpc("initialize",{"clientInfo":{"name":"coanymodel-settings","version":"0.3.7"}},1)
+            rpc("initialize",{"clientInfo":{"name":"coanymodel-settings","version":"0.3.8"}},1)
             rpc("initialized",{})
             entry=installed(2)
             if entry is None or entry.get("enabled") is enabled:
