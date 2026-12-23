@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from codex_home import CodexHome
 
 BASE = Path(__file__).resolve().parents[1]
 SERVER = BASE / "plugins/coanymodel/scripts/server.py"
@@ -67,8 +68,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
         self.send_response(status)
         if status == 307:
             self.send_header("Location","/other")
-        self.end_headers()
         try:
+            self.end_headers()
             self.wfile.write((json.dumps(result) if status == 200 else SECRET).encode())
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -77,11 +78,11 @@ class Mock(http.server.BaseHTTPRequestHandler):
 class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmp = CodexHome()
         home = Path(cls.tmp.name)
         ch = home / ".codex"
         ch.mkdir()
-        env = dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(ch),PYTHONUTF8="1")
+        env = dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(ch),GIT_ALLOW_PROTOCOL="file",PYTHONUTF8="1")
         cls.http = http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
         cls.http.received = []
         cls.http.paths = []

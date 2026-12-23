@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from codex_home import CodexHome
 
 ROOT=Path(__file__).resolve().parents[1]
 PLUGIN=Path("plugins/coanymodel")
@@ -36,13 +37,13 @@ class PlatformTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("codex"),"Codex CLI required")
     def test_install(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with CodexHome() as tmp:
             home=Path(tmp)/"Installer Test"
             home.mkdir()
             data=home/"Data"
             codex=home/".codex"
             codex.mkdir()
-            env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(codex),
+            env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(codex),GIT_ALLOW_PROTOCOL="file",
                      LOCALAPPDATA=str(data),XDG_DATA_HOME=str(data))
             cmd=["cmd.exe","/d","/c","Install.cmd"] if os.name=="nt" else ["sh","install.sh"]
             subprocess.run(cmd,cwd=ROOT,env=env,stdin=subprocess.DEVNULL,timeout=90,check=True)
