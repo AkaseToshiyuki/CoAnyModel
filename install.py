@@ -38,6 +38,12 @@ def stage(target):
                 h.update(commandWindows=command,command=command)
             else:
                 h["command"]=shlex.quote(python)+' -X utf8 -I -B "$PLUGIN_ROOT/scripts/hook.py"'
+            after=data["hooks"]["PostToolUse"][0]["hooks"][0]
+            if os.name=="nt":
+                command=command[:-1]+' --after"'
+                after.update(commandWindows=command,command=command)
+            else:
+                after["command"]=h["command"]+" --after"
         path.write_text(json.dumps(data,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     return target
 

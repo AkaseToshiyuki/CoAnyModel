@@ -1,11 +1,27 @@
 {
   "hooks": {
-    "UserPromptSubmit": [{
-      "hooks": [{
-        "type": "command",
-        "command": "/usr/bin/python3 -I -B \"$PLUGIN_ROOT/scripts/hook.py\"",
-        "timeout": 4
-      }]
-    }]
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I -B \"$PLUGIN_ROOT/scripts/hook.py\"",
+            "timeout": 4
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch|mcp__coanymodel__worker_(analyze|wait))$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/usr/bin/python3 -I -B \"$PLUGIN_ROOT/scripts/hook.py\" --after",
+            "timeout": 4
+          }
+        ]
+      }
+    ]
   }
 }

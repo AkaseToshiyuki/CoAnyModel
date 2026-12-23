@@ -12,6 +12,7 @@ HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import server as worker
 import catalog
+import quota
 import routing as rt
 from routing import check,Problem
 import platform_io as platform
@@ -37,7 +38,7 @@ def snapshot():
     data=worker.inventory()
     for m in data["models"]:
         m["base_url"]=models[m["alias"]]["base_url"]
-    data.update(language=language(),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),week=rt.usage(7),
+    data.update(language=language(),quota=quota.current(policy["warn_at"], refresh=bool(models) and policy["mode"]=="economy"),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),week=rt.usage(7),
                 revision=revision(),inbox=str(rt.ROOT/"inbox"))
     return data
 

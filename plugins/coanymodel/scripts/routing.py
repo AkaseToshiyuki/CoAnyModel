@@ -23,7 +23,7 @@ STAGES = {
     "final": ("结论与交付","analyst")
 }
 DEFAULT_RULES = {s:("codex" if s in ("plan","verify","final") else "auto") for s in STAGES}
-DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4)
+DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1)
 LEVELS = ("small","standard","bulk","complex")
 ACCESS = ("restricted","staged","shareable")
 
@@ -49,7 +49,7 @@ def policy(doc, models):
     p["rules"] = {**DEFAULT_RULES,**rules}
     limit=p["daily_limit"]
     check(limit is None or type(limit) is int and 0<=limit<=9007199254740991,"Invalid daily_limit")
-    for k,a,b in (("threshold",100,120000),("parallel",1,32)):
+    for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,1),("auto_open",0,1)):
         check(type(p[k]) is int and a<=p[k]<=b,"Invalid "+k)
     return p
 
@@ -83,7 +83,7 @@ def decide(models,routes,p,a):
         return result("codex","本轮仅限 Codex" if intent=="codex" else "材料未获外发授权")
     if pinned and alias and alias!=rule[9:]:
         return result("blocked","指定别名与固定规则冲突")
-    if alias and not pinned and intent!="external":
+    if alias and not pinned and intent!="external" and alias!=routes.get(role):
         return result("blocked","自动分配只能使用已配置的角色模型")
     if pinned:
         alias = rule[9:]

@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.4
+# CoAnyModel 0.3.5
 
 在 Windows、Linux 和 macOS 上通过 Codex 插件调用 OpenAI Chat Completions 兼容模型。Codex 负责规划、验证、改文件和运行命令。外部模型处理指定文本，可生成审查意见、测试、补丁或摘要。无需 DSH。插件不会替换 Codex 原生子代理或修改主模型。
 
@@ -50,9 +50,27 @@
 
 ## 授权与自动触发
 
-1. 在 Codex 设置的 Hooks 页或 CLI 的 /hooks 中审阅并信任 CoAnyModel 的 UserPromptSubmit。它只读取本机配置，根据模式追加简短分工提示。它不读取提示词正文、不联网、不发起模型推理。未信任时可点名 CoAnyModel 手动触发。无模型或手动模式无固定外部规则时不追加上下文。
+1. 在 Codex 的 Hooks 设置中检查并信任 CoAnyModel 的 UserPromptSubmit 和 PostToolUse。前者提示自动分工，后者在执行命令、修改文件或调用指定工具后检查额度。未启用时仍可直接指定插件。无模型或手动模式无固定外部规则时不追加提示。
 2. 在当前对话权限中选择「帮我批准」。安装脚本只为此插件的 worker_spawn、worker_analyze、worker_followup 配置 prompt，审批人由当前 Codex 会话决定。没有打开交互审批的会话无法触发自动审查。工具审批针对外发动作，不会为模型答案背书。主代理仍需复核结果。
 3. 用 ChatGPT 账号登录时，符合条件的自动安全审查不占套餐额度。任务拆分、工具上下文、结果处理和验证仍会产生用量。第三方模型独立计费。参见 [自动审查](https://learn.chatgpt.com/docs/sandboxing/auto-review)、[用量说明](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) 和 [Hook 信任机制](https://learn.chatgpt.com/docs/hooks)。
+
+## 节流与额度接续
+
+智能节流先按元数据分工。大文件请放在对应模型的收件目录中，指明文件名并授权外发。插件会在发送时的文件快照中匹配模型用反引号标注的原文片段，返回第一个命中的行号。命中仅代表文字相符。Codex 应只核对疑点，避免等待期间重做分析。默认优先为自动分配的常规任务降低思考强度，可在「节流与限制」关闭。明确指定外发、复杂任务和不支持低强度的模型保留原设置。工具保留审批，自动推理在模型未指定超时时最多等待 180 秒。
+
+在「分配规则 → 额度接续」设置已用额度阈值，默认 90%，设为 0 关闭。插件通过本机 [Codex App Server](https://developers.openai.com/codex/app-server) 查询账号实际提供的周和 5 小时窗口，结果缓存 120 秒。查询失败、窗口缺失或重置时间已过时不根据旧值切换。额度检测不需要推理。
+
+任一窗口触发预警时，Hook 会请求 Codex 调用 worker_handoff。每个项目和会话分别保存到用户主目录下的 `.config/codex-model-workers/.handoffs/`。记录含本机项目路径、简短目标、计划、验收和进度，不自动附加原始对话。计划以本机私有明文文件保存，任务结束后可自行删除。首次保存默认请求打开接续终端，也可选择仅保存。若额度已耗尽、模型未调用工具或桌面环境不支持自动打开，可以手动启动。
+
+| 系统 | 接续命令 |
+| --- | --- |
+| macOS | `bash Continue.command` |
+| Linux | `sh continue.sh` |
+| Windows | `.\Continue.cmd` |
+
+无已保存计划时执行 `python3 plugins/coanymodel/scripts/resume_external.py --project 项目目录`，Windows 可用 `py -3`。检查目标模型和计划后确认，按回车继续或输入新要求。可用 `/clear` 清理当前对话、`/status` 查看额度、`/quit` 退出。恢复额度后重新打开 Codex，按需提供已核实的进度。不会自动改动主模型或同步外部聊天记录。
+
+接续终端使用独立的 Chat Completions 会话。由所选模型处理规划、代码、审查和验收建议，继续遵守本机每日上限与并发设置。它没有 Codex 原生工具和沙箱。读取项目文件、应用 Git 补丁、执行命令及回传结果前分别由终端用户确认。只批准理解且信任的命令。接续依赖可用的外部模型和网络，无法保证硬限额之后原聊天继续响应。
 
 ## 使用
 
@@ -87,11 +105,12 @@
 | coanymodel_save | 保存规则、角色和限额 |
 | coanymodel_setup | 打开独立本机设置页 |
 | worker_route | 批量预演 1 至 16 个阶段，只传元数据 |
+| worker_handoff | 在本机保存预警会话的任务计划、进度和验收标准 |
 | worker_usage | 查看最近 1 至 30 天的调用统计 |
 | worker_models | 离线列出别名、目标主机、角色和密钥配置情况，不验证额度 |
-| worker_analyze | 单项分析，等至多 35 秒。仍在运行时返回 ID |
+| worker_analyze | 单项分析，等至多 185 秒。仍在运行时返回 ID |
 | worker_spawn | 异步派发，遵循全局和模型并发上限 |
-| worker_wait | 等待任一 ID 或翻页。seconds 最大 40。默认每项返回 1600 字符，offset 使用上页 next_offset，翻页不重复推理 |
+| worker_wait | 等待任一 ID 或翻页。seconds 默认 120，最大 175。默认每项返回 1600 字符，offset 使用上页 next_offset，翻页不重复推理 |
 | worker_followup | 沿用同一模型和对话，重新提交历史，会再次计费 |
 | worker_list | 列出当前进程的任务 ID 和状态 |
 | worker_cancel | 停止本地请求，远端可能继续处理或收费 |
@@ -104,6 +123,7 @@
 三平台测试覆盖安装、密钥保护、并行调用、追问、限额与自动保存。测试使用临时用户目录和回环模拟服务。带 `--codex` 的测试还会启动 Codex App Server。Windows 可以将命令中的 `python3` 换为 `py -3`。
 
 ```sh
+python3 -B tests/test_economy.py
 python3 -B tests/test_platform.py
 python3 -B tests/test_workers.py
 python3 -B tests/test_workers.py --codex

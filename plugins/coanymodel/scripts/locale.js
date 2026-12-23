@@ -1,5 +1,10 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'保存接续计划后':'After saving the handoff','打开接续终端':'Open terminal','仅保存计划':'Save only',
+'额度接续':'Quota handoff','已用额度预警（%，0 关闭）':'Usage warning (%, 0 disables)',
+'暂无额度数据':'Usage unavailable','预警已关闭':'Warning disabled',
+'自动分工的思考强度':'Automatic routing effort','优先低强度':'Prefer low effort','按模型设置':'Use model setting',
+'任一窗口达到阈值时，提醒 Codex 保存计划与验收标准。运行 Continue 启动外部接续。':'When either window reaches the threshold, Codex is asked to save a plan and acceptance criteria. Run Continue to resume externally.',
 '不限次数':'Unlimited',
 '自动保存':'Autosave','已自动保存':'Saved','正在保存…':'Saving…','请检查设置':'Check settings',
 '未保存，请检查设置':'Unsaved. Check settings.','已同步':'Synced','同步失败':'Sync failed',

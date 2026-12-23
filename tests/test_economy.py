@@ -1,0 +1,158 @@
+"""Offline quota, handoff, evidence and standalone continuation checks."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+SCRIPTS=Path(__file__).resolve().parents[1]/"plugins/coanymodel/scripts"
+sys.path.insert(0,str(SCRIPTS))
+import economy
+import quota
+import resume_external as resume
+import routing as rt
+import server
+
+
+class EconomyTests(unittest.TestCase):
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home=Path(tmp.name)
+        cfg=self.home/".config"/"codex-model-workers"
+        for mod,k,val in [(rt,"ROOT",cfg),(rt,"DB",cfg/"activity.sqlite3"),
+                          (server,"ROOT",cfg),(server,"CONFIG",cfg/"models.json")]:
+            override=patch.object(mod,k,val)
+            override.start()
+            self.addCleanup(override.stop)
+        self.doc=dict(models={"sample":dict(model="abc",base_url="http://127.0.0.1:1/v1",reasoning_effort="high")},
+                      routes={"analyst":"sample"},policy={"mode":"economy"})
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        self.now=int(time.time())
+        self.event={"cwd":str(self.home),"session_id":"fixture","prompt":"PRIVATE_INPUT_DO_NOT_STORE"}
+        self.env=dict(os.environ,HOME=str(self.home),USERPROFILE=str(self.home),CODEX_HOME=str(self.home/".codex"))
+
+    def test_both_windows(self):
+        for minutes,expected in [(300,"5h"),(10080,"7d")]:
+            window=dict(windowDurationMins=minutes,usedPercent=90,resetsAt=self.now+600)
+            payload=dict(rateLimitsByLimitId={"codex":dict(primary=None,secondary=window)})
+            with patch.object(quota,"probe",return_value=payload) as probe:
+                state=quota.current(90,True)
+                self.assertEqual(state["windows"][0]["window"],expected)
+                self.assertTrue(state["near"])
+                self.assertFalse(quota.current(91,True)["near"])
+                self.assertFalse(quota.current(0,True)["near"])
+                self.assertEqual(probe.call_count,1)
+            self.assertEqual(quota.normalize(payload,self.now+600),[])
+            (rt.ROOT/".quota.json").unlink()
+        self.assertEqual(quota.normalize({"rateLimits":{"primary":None}},self.now),[])
+        with patch.object(quota,"probe",side_effect=OSError):
+            self.assertFalse(quota.current(90,True)["near"])
+
+    def test_hook_and_local_plan(self):
+        payload={"at":self.now,"windows":[dict(window="5h",used=92,reset=self.now+60)]}
+        quota.io.save(rt.ROOT/".quota.json",json.dumps(payload))
+        def run(*args):
+            raw=subprocess.check_output([sys.executable,"-B","-I",str(SCRIPTS/"hook.py"),*args],
+                    input=json.dumps(self.event).encode(),env=self.env,cwd=self.home)
+            self.assertNotIn(self.event["prompt"].encode(),raw)
+            return json.loads(raw).get("hookSpecificOutput",{})
+        ref=quota.checkpoint_id(self.event)
+        self.assertIn(ref,run()["additionalContext"])
+        self.assertIn(ref,run("--after")["additionalContext"])
+        self.assertNotEqual(ref,quota.checkpoint_id(dict(self.event,session_id="other")))
+        path=quota.path_for(ref)
+        self.assertNotIn(self.event["prompt"],path.read_text(encoding="utf-8"))
+        if os.name!="nt":
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+        fields=dict(ref=ref,goal="目标",plan="review",acceptance="tests pass",progress="pending")
+        with patch.object(quota,"open_terminal",return_value=True,create=True) as launch:
+            result=server.call("worker_handoff",fields)
+            self.assertTrue(result["saved"])
+            self.assertTrue(result["terminal_requested"])
+            server.call("worker_handoff",fields)
+            launch.assert_called_once_with(ref)
+            self.assertEqual(quota.read(path)["acceptance"],"tests pass")
+            self.assertEqual(run("--after"),{})
+            with self.assertRaises(rt.Problem):
+                server.call("worker_handoff",dict(fields,ref="../escape"))
+        self.assertEqual(list(resume.latest().values())[0]["goal"],"目标")
+        payload["windows"][0]["reset"]=self.now-1
+        quota.io.save(rt.ROOT/".quota.json",json.dumps(payload))
+        self.assertFalse(quota.current(90)["near"])
+
+    def test_matching_role_and_effort(self):
+        models,routes,p=server.config()
+        step=dict(stage="logs",access="staged",workload="bulk",intent="auto",alias="sample")
+        self.assertEqual(rt.decide(models,routes,p,step)["route"],"external")
+        self.assertEqual(rt.decide(models,routes,p,dict(step,alias="other"))["route"],"blocked")
+        model=models["sample"]
+        self.assertEqual(economy.settings(model,p,step)["reasoning_effort"],"low")
+        self.assertEqual(economy.settings(model,dict(p,quick=0),step)["reasoning_effort"],"high")
+        self.assertEqual(economy.settings(dict(model,efforts=["high"]),p,step)["reasoning_effort"],"high")
+        self.assertEqual(economy.settings(model,p,dict(step,intent="external")),model)
+        self.assertEqual(model["reasoning_effort"],"high")
+
+    def test_literal_evidence(self):
+        rows=economy.evidence("See `os.fstat(fd)` and `invented`",[dict(name="sample.diff",text="a\nb = os.fstat(fd)")])
+        self.assertEqual(rows,[dict(file="sample.diff",line=2,literal="os.fstat(fd)")])
+
+    def test_user_control(self):
+        marker=self.home/"sample.txt"
+        marker.write_text("public",encoding="utf-8")
+        with patch.object(resume,"approved",return_value=False):
+            self.assertIsNone(resume.action('{"read":"sample.txt"}',self.home))
+            self.assertIsNone(resume.action('{"run":["not-executed"]}',self.home))
+        with patch.object(resume,"approved",return_value=True):
+            self.assertEqual(resume.action('{"read":"sample.txt"}',self.home),"public")
+            with self.assertRaises(rt.Problem):
+                resume.action('{"read":"../outside.txt"}',self.home)
+            self.assertIn("exit 0",resume.action(json.dumps({"run":[sys.executable,"-V"]}),self.home))
+
+
+    def test_external_session_without_codex(self):
+        import http.server
+        import threading
+        calls=[]
+        class API(http.server.BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def do_POST(self):
+                calls.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                replies=[json.dumps({"read":"fixture.txt"}),"ACCEPTED"]
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"model":"abc","choices":[{
+                    "message":{"content":replies[len(calls)-1]},"finish_reason":"stop"}]}).encode())
+        (self.home/"fixture.txt").write_text("test-output-42",encoding="utf-8")
+        ref=quota.prepare(self.event,{"near":True,"windows":[]})
+        server.call("worker_handoff",dict(ref=ref,goal="Check fixture",plan="Inspect",
+                    acceptance="Confirm 42",progress="new"))
+        with http.server.ThreadingHTTPServer(("127.0.0.1",0),API) as httpd:
+            self.doc["models"]["sample"]["base_url"]="http://127.0.0.1:%d/v1"%httpd.server_port
+            self.doc["policy"]["daily_limit"]=2
+            quota.io.save(server.CONFIG,json.dumps(self.doc))
+            threading.Thread(target=httpd.serve_forever,daemon=True).start()
+            try:
+                args=[sys.executable,"-I","-X","utf8","-B",str(SCRIPTS/"resume_external.py"),"--ref",ref]
+                out=subprocess.check_output(args,cwd=self.home,input=b"y\nnext\ny\ny\n/quit\n",
+                    env=dict(self.env,PATH=""),timeout=15)
+                self.assertIn(b"ACCEPTED",out)
+                self.assertEqual(len(calls),2)
+                self.assertIn("Confirm 42",str(calls[0]))
+                self.assertNotIn("test-output-42",str(calls[0]))
+                self.assertIn("test-output-42",str(calls[1]))
+                self.assertNotIn(self.event["prompt"],str(calls))
+                self.assertNotIn(str(self.home),str(calls))
+                self.assertEqual(rt.usage()["completed"],2)
+                with self.assertRaises(rt.Problem):
+                    resume.request("sample",rt.target("sample",self.doc["models"]["sample"]),[])
+            finally:
+                httpd.shutdown()
+
+
+if __name__=="__main__":
+    unittest.main(verbosity=2)

@@ -32,6 +32,8 @@ jobs:
           node-version: '22'
       - run: npm install -g @openai/codex
       - run: codex --version
+      - run: python -B tests/test_economy.py
+        if: ${{ !cancelled() }}
       - run: python -B tests/test_platform.py
         if: ${{ !cancelled() }}
       - run: python -B tests/test_workers.py

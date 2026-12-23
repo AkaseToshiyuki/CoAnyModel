@@ -8,7 +8,7 @@
         "./scripts/server.py"
       ],
       "cwd": ".",
-      "tool_timeout_sec": 60,
+      "tool_timeout_sec": 210,
       "tools": {
         "worker_analyze": {
           "approval_mode": "prompt"

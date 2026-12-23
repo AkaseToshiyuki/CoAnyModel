@@ -5,7 +5,7 @@ function syncStatus(text,warn=false){
   $('dirty').classList.toggle('warn-text',warn);
 }
 function validSettings(){
-  return [...document.querySelectorAll('#daily_limit,#parallel,#threshold,#modelrows input')].every(x=>x.validity.valid);
+  return [...document.querySelectorAll('#daily_limit,#parallel,#threshold,#warn_at,#modelrows input')].every(x=>x.validity.valid);
 }
 function change(event){
   changes++;dirty=true;status();clearTimeout(saveTimer);
@@ -63,7 +63,7 @@ async function writeSettings(){
       if(stamp!==changes)continue;
       dirty=false;
       if(rebased)render(fresh);
-      else{activity(fresh);preview()}
+      else{activity(fresh);quotaView(fresh);preview()}
       syncStatus('已自动保存');
     }catch(e){
       if(stamp!==changes)continue;
@@ -85,6 +85,7 @@ async function syncView(){
   try{
     const fresh=await post('read');
     if(dirty||writing||data!==old||$('modal')?.open)return;
+    quotaView(fresh);
     if(fresh.language && fresh.language!==lang && !$('language').disabled)setLanguage(fresh.language);
     if(fresh.revision!==data.revision){
       render(fresh);syncStatus('已同步');

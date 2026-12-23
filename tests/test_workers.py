@@ -129,12 +129,12 @@ class Integration(unittest.TestCase):
             d = cls.rpc("mcpServerStatus/list",{"threadId":cls.tid})
             target = next(x for x in d["data"] if x["name"]=="coanymodel")
             assert target["pluginId"]=="coanymodel@coanymodel-local", target
-            assert len(target["tools"])==14, target.get("toolsError")
+            assert len(target["tools"])==15, target.get("toolsError")
             cls.entry=target["tools"]["dashboard"]
 
         else:
             entries=cls.rpc("tools/list",{})["tools"]
-            assert len(entries)==14
+            assert len(entries)==15
             cls.entry=next(t for t in entries if t["name"]=="dashboard")
         assert Path(cls.tool("models")["config"]).resolve() == cls.path.resolve(), "Expected isolated HOME"
 
@@ -529,6 +529,34 @@ class Integration(unittest.TestCase):
         finally:
             routing.ROOT,routing.DB=orig
             self.set_policy()
+
+    def test_21_automatic_staged_analysis(self):
+        folder=self.path.parent/"inbox"/"b"
+        folder.mkdir(parents=True,exist_ok=True)
+        sample=folder/"fixture.diff"
+        sample.write_text("first line\ncheck_marker\n"+"z"*2156,encoding="utf-8")
+        orig=self.path.read_text()
+        try:
+            doc=json.loads(orig)
+            doc["models"]["b"]["reasoning_effort"]="high"
+            doc["policy"]={"mode":"economy"}
+            self.path.write_text(json.dumps(doc))
+            step=dict(stage="tests",workload="bulk",intent="auto",access="staged",alias="b")
+            plan=self.tool("route",steps=[step])[0]
+            self.assertEqual(plan["route"],"external")
+            n=len(self.http.received)
+            result=self.tool("analyze",inputs=[sample.name],task="Locate `check_marker`",
+                             recipient=plan["recipient"],**step)
+            self.assertEqual(result["status"],"completed")
+            self.assertEqual(result["literal_matches"][0]["line"],2)
+            self.assertGreater(len(result["text"]),2156)
+            self.assertIsNone(result["next_offset"])
+            self.assertEqual(self.http.received[-1]["reasoning_effort"],"low")
+            self.assertEqual(len(self.http.received),n+1)
+            self.assertEqual(self.tool("route",steps=[dict(step,alias="a")])[0]["route"],"blocked")
+            self.assertEqual(self.tool("models")["policy"]["quick"],1)
+        finally:
+            self.path.write_text(orig)
 
 if __name__=="__main__":
     if hasattr(signal,"alarm"):signal.alarm(100)

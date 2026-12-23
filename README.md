@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.4
+# CoAnyModel 0.3.5
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -37,7 +37,7 @@ The sidebar syncs settings on focus and checks for changes every six seconds whi
 
 - **Manual** keeps unassigned tasks in Codex unless you explicitly delegate. Fixed stage assignments apply in either mode.
 - **Economy** routes batch tasks and longer inputs to configured role models. Short tasks and complex decisions stay in Codex by default. The routing preview uses local metadata.
-- Review and trust the plugin’s optional **UserPromptSubmit** hook in Codex to provide routing hints automatically. You can also ask for CoAnyModel directly. This plugin cannot enforce routing outside its own tools or replace native Codex subagents.
+- Review and trust the plugin’s optional **UserPromptSubmit** and **PostToolUse** hooks in Codex to provide routing hints automatically. You can also ask for CoAnyModel directly. This plugin cannot enforce routing outside its own tools or replace native Codex subagents.
 
 Try a local preview first.
 
@@ -46,6 +46,16 @@ Try a local preview first.
 For a real request, replace `local1` with your alias. Your provider may charge for inference.
 
 > Ask CoAnyModel’s local1 to propose three edge cases for this public function. Return only inputs and expected outputs. I will supply the function below.
+
+## Economy and quota handoff
+
+Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default automatic request timeout is 180 seconds. Explicit model timeouts still apply. Outbound approvals stay enabled.
+
+Under **Quota handoff**, the default warning is 90% used in either reported 5-hour or weekly window. Zero disables warnings. Hooks query [Codex App Server](https://developers.openai.com/codex/app-server) at prompt submission and after selected tools, with a two-minute cache. Missing or expired windows cannot trigger a handoff. A warning asks Codex to save the goal, plan, progress and acceptance criteria locally. Each project and thread has a separate private plain-text file under `~/.config/codex-model-workers/.handoffs/`. Remove unneeded plans there.
+
+The first save requests a terminal unless disabled. To open it manually, run `bash Continue.command` on macOS, `sh continue.sh` on Linux or `.\Continue.cmd` on Windows. If the quota expired before a plan was saved, use `python3 plugins/coanymodel/scripts/resume_external.py --project PATH`. Review the destination and plan before sharing. Press Enter to continue, or enter a task. Use `/clear` to reset chat history, `/status` to inspect quota and `/quit` to leave.
+
+The standalone Chat Completions session uses the selected provider for planning, coding, review and acceptance checks. It respects the local daily cap and concurrency limits. It has no native Codex sandbox or automatic reviewer. Inspect each file read, patch, unsandboxed command and result before approving it. Only run commands you understand. Availability depends on your provider. After reset, return to Codex manually. The plugin does not change your primary model or transfer chat history.
 
 ## Data and limits
 
@@ -62,6 +72,7 @@ For a Git checkout, run `git pull --ff-only` and rerun the installer for your sy
 The test suites use a mock loopback provider and temporary home directories. The last also exercises the Codex app server.
 
 ```sh
+python3 -B tests/test_economy.py
 python3 -B tests/test_platform.py
 python3 -B tests/test_workers.py
 python3 -B tests/test_workers.py --codex

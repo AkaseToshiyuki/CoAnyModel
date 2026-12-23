@@ -15,6 +15,8 @@ import routing as rt
 import platform_io as platform
 import panel
 import catalog
+import economy
+import quota
 from catalog import endpoint
 from routing import ROOT, Problem, check
 CONFIG = ROOT / "models.json"
@@ -198,7 +200,7 @@ def public(job, offset=0, limit=1600):
     return result
 
 
-def material(alias, names):
+def material(alias, names, blocks):
     """Only flat files staged under the selected recipient. No filesystem tools for the model."""
     check(isinstance(names,list) and len(names)<=8,"Supply at most eight input filenames")
     if not names:
@@ -207,7 +209,6 @@ def material(alias, names):
               and not n.startswith(".") and ":" not in n and not any(ord(c)<32 or c==chr(92) for c in n)
               and Path(n).suffix.lower() in (".txt",".log",".md",".diff",".patch",".csv",".tsv")
               for n in names),"Use flat text filenames from this model's inbox")
-    blocks = []
     try:
         folder = ROOT / "inbox" / alias
         check(not platform.linked(folder.parent) and not platform.linked(folder),
@@ -248,6 +249,9 @@ def collect(job, proc, request):
             proc.kill()
             proc.wait()
         result = {"error":"Worker interrupted or returned invalid data"}
+    blocks=job.pop("_sources",[])
+    if blocks and "text" in result:
+        result["literal_matches"]=economy.evidence(result["text"],blocks)
     with LOCK:
         job.pop("_proc",None)
         if job["status"] == "cancelling":
@@ -288,11 +292,15 @@ def start(args, prior=None):
     if step["access"]=="staged":
         check(prior is not None or args.get("inputs"),"Staged access requires named files")
         check(len(task)<=1600,"Use short instructions with staged data")
-    task += material(alias,args.get("inputs",[]))
+    sources=[]
+    task += material(alias,args.get("inputs",[]),sources)
+    compact=policy["mode"]=="economy" and step.get("intent","auto")=="auto" and not prior
+    if compact and sources:
+        history[0]["content"]+=economy.GUIDANCE
     messages = history + [{"role":"user","content":task}]
     check(sum(len(x["content"]) for x in messages)<=LIMIT, "Conversation exceeds 120000 characters")
     m = models[alias]
-    request = dict(settings=m, token=key(m), messages=messages)
+    request = dict(settings=economy.settings(m,policy,step), token=key(m), messages=messages)
     slot = rt.claim_slot(alias, policy["parallel"], m.get("max_parallel",32))
     row = None
     try:
@@ -308,7 +316,7 @@ def start(args, prior=None):
         rt.finish(row,{"status":"failed"})
         raise Problem("Could not start the model request")
     job = dict(id=ident, role=role, alias=alias, requested_model=m["model"], status="running",
-               _slot=slot,_row=row,_step=step,stage=step["stage"],recipient=decision["recipient"],
+               _compact=compact,_sources=sources if compact else [],_slot=slot,_row=row,_step=step,stage=step["stage"],recipient=decision["recipient"],
                access=step["access"],
                turn=(prior["turn"]+1 if prior else 1), _settings=m, _proc=proc)
     JOBS[ident] = job
@@ -326,12 +334,14 @@ STEP = {
               "description":"Default restricted. staged = only authorized inbox files plus short instructions. shareable = authorized text."},
     "intent":{"type":"string","enum":["auto","codex","external"],
               "description":"external only for an explicit user request. auto for configured policy."},
-    "alias":STRING,
+    "alias":{**STRING,"description":"Omit for intent=auto. The configured stage role selects the model."},
 }
 SPECS = {
     "worker_route": ("Plan one or more workflow stages locally. No content, inference or network. Use returned recipient verbatim for a permitted external call.",
                      {"steps":{"type":"array","minItems":1,"maxItems":16,"items":{
                          "type":"object","properties":STEP,"required":["stage","access"],"additionalProperties":False}}},["steps"]),
+    "worker_handoff": ("Save a local plan for a near-quota hook reference. No network. Omit secrets and source text.",
+        {k:STRING for k in ("ref","goal","plan","acceptance","progress")},["ref","goal","plan","acceptance","progress"]),
     "worker_usage": ("Local external request counts and reported token totals. No inference.",
                      {"days":{"type":"integer","minimum":1,"maximum":30}},[]),
     "worker_models": ("List configured model aliases, roles and key readiness without network access.",{},[]),
@@ -344,7 +354,7 @@ SPECS = {
     "worker_wait": ("Wait for any target to finish. Returns current state and latest answers. "
                     "Poll only unfinished IDs; never resend on timeout.",
                     {"ids":{"type":"array","items":STRING,"minItems":1,"maxItems":32},
-                     "seconds":{"type":"integer","minimum":0,"maximum":40},
+                     "seconds":{"type":"integer","minimum":0,"maximum":175},
                      "offset":{"type":"integer","minimum":0,"description":"Character offset from next_offset."},
                      "limit":{"type":"integer","minimum":1,"maximum":12000,"description":"Page size, default 1600 characters."}},["ids"]),
     "worker_followup": ("Send a new instruction using the same worker history and recipient.",
@@ -353,14 +363,14 @@ SPECS = {
     "worker_close": ("Discard a finished worker and its history from this process.",ID,["id"]),
 }
 SPECS["worker_analyze"] = (
-    "One-call external analysis on authorized material. Same inputs as spawn. "
-    "If still running after 35s, use worker_wait with the returned id. Do not resend.",
+    "One-call external analysis on authorized material. For staged files send filenames once, no parallel reread. Returns literal_matches for local spot checks. "
+    "If still running after 185s, use worker_wait with the returned id. Do not resend.",
     SPECS["worker_spawn"][1], SPECS["worker_spawn"][2])
 SEND = {"worker_spawn","worker_analyze","worker_followup"}
 TOOLS = [dict(name=k,description=d,annotations={
-    "readOnlyHint":k not in SEND|{"worker_close","worker_cancel"},
+    "readOnlyHint":k not in SEND|{"worker_close","worker_cancel","worker_handoff"},
     "openWorldHint":k in SEND,"destructiveHint":k=="worker_close",
-    "idempotentHint":k not in SEND|{"worker_close","worker_cancel"}
+    "idempotentHint":k not in SEND|{"worker_close","worker_cancel","worker_handoff"}
 },inputSchema=dict(type="object",properties=p,required=r,
           additionalProperties=False)) for k,(d,p,r) in SPECS.items()]
 
@@ -377,6 +387,8 @@ def call(name,a):
     for k,v in a.items():
         if props[k]["type"]=="string":
             check(isinstance(v,str) and v.strip(),"Expected nonempty string: "+k)
+    if name=="worker_handoff":
+        return quota.save_plan(a)
     if name=="worker_usage":
         return rt.usage(a.get("days",1))
     if name=="worker_route":
@@ -393,15 +405,16 @@ def call(name,a):
             return start(a)
         if name=="worker_analyze":
             job = lookup(start(a)["id"])
-            LOCK.wait_for(lambda:job["status"] not in ACTIVE,timeout=35)
-            return public(job)
+            LOCK.wait_for(lambda:job["status"] not in ACTIVE,timeout=185)
+            # Return short reports in one tool response. Longer answers retain normal paging.
+            return public(job,limit=3200 if job.get("_compact") else 1600)
         if name=="worker_list":
             return [{"id":j["id"],"alias":j["alias"],"role":j["role"],"status":j["status"],
                      "turn":j["turn"]} for j in JOBS.values()]
         if name=="worker_wait":
-            ids, seconds = a["ids"], a.get("seconds",20)
+            ids, seconds = a["ids"], a.get("seconds",120)
             check(isinstance(ids,list) and 1<=len(ids)<=32 and type(seconds) is int
-                  and 0<=seconds<=40,"Expected 1–32 IDs and 0–40 seconds")
+                  and 0<=seconds<=175,"Expected 1–32 IDs and 0–175 seconds")
             offset, limit = a.get("offset",0), a.get("limit",1600)
             check(type(offset) is int and 0<=offset<=60000 and type(limit) is int and 1<=limit<=12000,
                   "Invalid result page")
@@ -455,7 +468,7 @@ def serve():
             i, method, params = r["id"], r.get("method"), r.get("params") or {}
             if method=="initialize":
                 reply(i,dict(protocolVersion="2025-06-18",capabilities={"tools":{},"resources":{}},
-                             serverInfo={"name":"coanymodel","version":"0.3.4"}))
+                             serverInfo={"name":"coanymodel","version":"0.3.5"}))
             elif method=="ping":
                 reply(i,{})
             elif method=="tools/list":
@@ -463,7 +476,7 @@ def serve():
             elif method=="resources/list":
                 reply(i,{"resources":[panel.RESOURCE]})
             elif method=="resources/read":
-                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
+                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v034b.html","ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
                     reply(i,{"contents":[{**panel.resource(),"uri":params["uri"]}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})
