@@ -73,7 +73,7 @@ class PlatformTests(unittest.TestCase):
                 out=subprocess.check_output(["powershell.exe","-NoProfile","-NonInteractive","-Command",cmd],cwd=home,env=env,timeout=15)
                 self.assertIn(b"CoAnyModel economy",out)
             mcp=json.loads((folder/".mcp.json").read_text(encoding="utf-8"))["mcpServers"]["coanymodel"]
-            self.assertTrue(all(mcp["tools"][k]["approval_mode"]=="prompt" for k in ("worker_spawn","worker_analyze","worker_followup")))
+            self.assertTrue(all(mcp["tools"][k]["approval_mode"]=="prompt" for k in ("worker_spawn","worker_analyze","worker_followup","worker_batch")))
             query={"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"name":"worker_models","arguments":{}}}
             out=subprocess.check_output([mcp["command"],*mcp["args"]],input=(json.dumps(query)+"\n").encode(),
                                         cwd=folder,env=env,timeout=12)

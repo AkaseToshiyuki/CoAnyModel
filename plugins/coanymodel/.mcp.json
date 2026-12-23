@@ -8,7 +8,7 @@
         "./scripts/server.py"
       ],
       "cwd": ".",
-      "tool_timeout_sec": 210,
+      "tool_timeout_sec": 630,
       "tools": {
         "worker_analyze": {
           "approval_mode": "prompt"
@@ -20,6 +20,9 @@
           "approval_mode": "prompt"
         },
         "coanymodel_direct": {
+          "approval_mode": "prompt"
+        },
+        "worker_batch": {
           "approval_mode": "prompt"
         }
       }

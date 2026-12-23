@@ -203,6 +203,34 @@ class EconomyTests(unittest.TestCase):
                 httpd.shutdown()
 
 
+    def test_timeout_budgets_and_stale_worker(self):
+        models,_,policy=server.config()
+        model=models["sample"]
+        step=dict(intent="auto",workload="bulk",chars=99999)
+        for chars,seconds in [(100,180),(15999,180),(16000,300),(47999,300),(48000,420)]:
+            self.assertEqual(economy.settings(model,policy,step,chars)["timeout"],seconds)
+            self.assertEqual(economy.settings(dict(model,timeout=7),policy,step,chars)["timeout"],7)
+        with patch.object(server,"LOADED",()):
+            self.assertTrue(server.inventory()["needs_reload"])
+            with self.assertRaisesRegex(rt.Problem,"Restart Codex"):
+                server.worker_script()
+
+    def test_guards_skip_unusable_models(self):
+        self.doc["policy"].update(auto_open=0,warn_at=0)
+        quota.io.save(rt.ROOT/".quota.json",json.dumps({"at":self.now,"windows":[
+            dict(window="7d",used=98,reset=self.now+600)]}))
+        rt.reserve("sample","review",5,None)
+        for limit in [0,1,None]:
+            self.doc["policy"]["daily_limit"]=limit
+            if limit is None:
+                self.doc["models"]["sample"]["key_file"]="absent"
+            quota.io.save(server.CONFIG,json.dumps(self.doc))
+            raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py")],
+                  input=json.dumps(self.event).encode(),env=self.env,timeout=6)
+            self.assertNotIn("decision",json.loads(raw))
+            self.assertNotIn("worker_route",raw.decode())
+            self.assertFalse((rt.ROOT/".drafts").exists())
+
     def test_remaining_thresholds(self):
         import protection
         p=server.config()[2]

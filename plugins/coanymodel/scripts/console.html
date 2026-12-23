@@ -68,7 +68,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
   #records td:nth-child(4)::after{content:' Tokens';color:var(--muted)}
 }
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.6</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.7</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button id="guardTab">保护对话</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
@@ -77,9 +77,9 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 <aside class="split"><div class="box" id="setup"><h2>接入第一个模型</h2><p>输入 API 地址和密钥，自动获取模型列表。</p><button class="space primary add">＋ 添加模型</button></div>
 <div class="box"><h2>分工预演</h2><div class="two"><label>阶段<select id="stage"></select></label><label>工作量<select id="work"><option value="standard">普通</option><option value="small">短任务</option><option value="bulk">批量</option><option value="complex">复杂判断</option></select></label>
 <label>输入字符数<input id="length" type="number" value="12000" min="0"></label><label>材料范围<select id="access"><option value="shareable">允许外发</option><option value="staged">专用收件目录</option><option value="restricted">禁止外发</option></select></label></div>
-<div class="pale"><strong id="dest"></strong><p id="why"></p></div><small>按当前设置预演</small></div>
-<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="9007199254740991" placeholder="不限次数"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"></label>
-<label class="full">自动分工的思考强度<select id="quick"><option value="1">优先低强度</option><option value="0">按模型设置</option></select></label></div></div>
+<div class="pale"><strong id="dest"></strong><p id="why"></p><small id="expected"></small></div><small>按当前设置预演</small></div>
+<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="9007199254740991" placeholder="不限次数"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"><small>普通任务达到阈值时考虑外派，批量任务不限长度。</small></label>
+<label class="full">自动分工的思考强度<select id="quick"><option value="1">优先低强度</option><option value="0">按模型设置</option></select><small>仅自动分工时尝试降低强度，复杂任务沿用模型设置。</small></label></div></div>
 <div class="box"><h2>任务流程保护</h2><div class="two">
 <label class="full">保护模式<select id="protection"><option value="1">自动接管</option><option value="0">关闭</option></select></label>
 <label>5 小时剩余 ≤ %<input id="protect5" required type="number" min="0" max="100"></label>
@@ -119,6 +119,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 <label>输出上限（Token）<input type="number" min="1" max="65536" required id="tokens" value="2048"></label>
 <label>思考强度<select id="effort"></select></label>
 <label>最大并发<input type="number" id="modelLimit" min="1" max="32" placeholder="跟随全局"></label>
+<label class="full">请求超时（秒）<input id="timeout" type="number" min="1" max="600" placeholder="自动"><small>留空时智能节流按输入长度等待 180、300 或 420 秒。</small></label>
 <label class="full">输出参数<select id="field"><option>max_tokens</option><option>max_completion_tokens</option></select></label>
 </div>
 <p class="mini">密钥保存在当前用户的本机配置中。</p>
@@ -164,7 +165,11 @@ function status(){for(let k of ['manual','economy'])$(k).classList.toggle('selec
 function settings(){let rules={},routes={},policy={mode,rules};for(let k in data.stages)rules[k]=$('rule_'+k).value;for(let k of data.roles)if($('role_'+k).value)routes[k]=$('role_'+k).value;for(let k of ['daily_limit','parallel','threshold','quick','warn_at','auto_open','protection','protect5','protect7'])policy[k]=$(k).value===''?null:Number($(k).value);const tuning=Object.create(null);
 for(const m of data.models)tuning[m.alias]={reasoning_effort:$('effort_'+m.alias).value,max_parallel:$('limit_'+m.alias).value===''?null:Number($('limit_'+m.alias).value)};
 return {policy,routes,tuning}}
-async function preview(){let i=++seq;try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason}catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
+async function preview(){let i=++seq;$('expected').replaceChildren();try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason;
+ if(x.route==='external'&&x.timeout_s){
+   $('expected').append(el('span','预计超时上限'),' '+x.timeout_s+' s · ',el('span','思考强度'),' ',el('span',levels[x.effort]||'模型默认'));
+ }
+}catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
 /* protection */
 /* autosync */
 function activity(d){$('stats').replaceChildren();$('records').replaceChildren();for(let [label,v] of [['今日调用',d.policy.daily_limit==null?d.today.calls:d.today.calls+' / '+d.policy.daily_limit],['今日完成',d.today.completed],['已报告 Token',d.today.reported_tokens],['未报告用量',d.today.without_usage]]){let x=el('div');x.className='box';let n=el('div',v);n.className='number';x.append(el('small',label),n);$('stats').append(x)}
@@ -194,6 +199,7 @@ function activity(d){$('stats').replaceChildren();$('records').replaceChildren()
 function quotaView(d){
  const rows=d.quota?.windows||[],box=$('quotaView');
  box.replaceChildren();
+ if(d.quota?.unavailable&&d.quota.triggered?.length)box.append(el('small',d.quota.unavailable),el('small','本轮保留在 Codex'));
  if(!rows.length)box.append(el('small','暂无额度数据'));
  else for(let r of rows){
    const line=el('div',r.window+' · '+tr('剩余')+' '+Number((100-r.used).toFixed(2))+'%');

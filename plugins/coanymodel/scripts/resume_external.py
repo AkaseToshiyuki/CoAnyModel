@@ -58,7 +58,7 @@ def request(alias,target,history,details=False,session="",source="terminal"):
             raw=json.dumps(dict(token=token,settings=m,messages=history)).encode()
             proc=subprocess.run([sys.executable,"-I","-B",script,"--infer"],
                 input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
-                timeout=m.get("timeout",180),env=io.child_env())
+                timeout=m.get("timeout",120),env=io.child_env())
             check(not proc.returncode,"Worker exited with code "+str(proc.returncode))
             result=json.loads(proc.stdout)
             check("error" not in result and result.get("text"),result.get("error","Incomplete response"))
@@ -71,7 +71,7 @@ def request(alias,target,history,details=False,session="",source="terminal"):
             return result["text"]
         except subprocess.TimeoutExpired:
             job["error"]="API timeout"
-            raise
+            raise Problem("API timeout. Remote processing may continue.")
         except Problem as exc:
             job["error"]=str(exc)
             raise

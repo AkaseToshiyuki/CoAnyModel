@@ -58,7 +58,7 @@ def probe():
                     if data.get("id")==i:
                         return data.get("result") or {}
                 raise OSError("No quota response")
-        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.6"}},1)
+        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.7"}},1)
         rpc("initialized",{})
         return rpc("account/rateLimits/read",{},2)
     finally:
@@ -75,7 +75,22 @@ def read(path):
     return json.loads(private_read(path,65536))
 
 
-def current(threshold,refresh=False,monitor=False):
+_refresh_lock=threading.Lock()
+
+
+def background(threshold,monitor):
+    """The UI can use cached windows immediately. Hooks still refresh synchronously."""
+    if not _refresh_lock.acquire(blocking=False):
+        return
+    def update():
+        try:
+            current(threshold,True,monitor)
+        finally:
+            _refresh_lock.release()
+    threading.Thread(target=update,daemon=True).start()
+
+
+def current(threshold,refresh=False,monitor=False,async_refresh=False):
     now=int(time.time())
     path=rt.ROOT/".quota.json"
     live=[]
@@ -90,6 +105,9 @@ def current(threshold,refresh=False,monitor=False):
             rows=None
     except (rt.Problem,OSError,ValueError,KeyError,TypeError):
         rows=None
+    if rows is None and async_refresh and (threshold or monitor):
+        background(threshold,monitor)
+        rows=live
     if rows is None and refresh and (threshold or monitor):
         try:
             rows=normalize(probe(),now)

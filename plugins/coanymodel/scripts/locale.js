@@ -1,5 +1,17 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'预计超时上限':'Estimated timeout',
+'CoAnyModel 已更新，请重启 Codex。':'CoAnyModel updated. Restart Codex.',
+'普通任务达到阈值时考虑外派，批量任务不限长度。':'The threshold applies to standard tasks. Batches may be shorter.',
+'仅自动分工时尝试降低强度，复杂任务沿用模型设置。':'Automatic routing can lower effort. Complex tasks keep the model setting.',
+'请求超时（秒）':'Request timeout (seconds)','自动':'Automatic',
+'留空时智能节流按输入长度等待 180、300 或 420 秒。':'Leave blank for 180, 300 or 420 seconds based on input size in Economy mode.',
+'外部调用已暂停':'External calls paused','已达到每日上限':'Daily limit reached',
+'没有可用的模型或密钥':'No model with usable credentials','本轮保留在 Codex':'This turn stays in Codex',
+'此模型已在另一窗口修改。使用本窗口的设置覆盖吗？':'This model changed in another window. Replace its settings with this edit?',
+'模型已移除或地址已改变，请重新打开。':'Model removed or endpoint changed. Reopen the editor.',
+'已保留本次输入，请确认冲突后重试。':'Your edits are retained. Resolve the conflict and try again.',
+'模型列表不可用，已手动保存，尚未验证。':'Saved manually. Model discovery is unavailable, so the model is unverified.',
 '任务流程保护':'Task flow protection','保护模式':'Protection mode','自动接管':'Automatic handoff',
 '5 小时剩余 ≤ %':'5h remaining ≤ %','周额度剩余 ≤ %':'Weekly remaining ≤ %','剩余':'Remaining',
 '提前规划已用阈值（%，0 关闭）':'Plan ahead at % used (0 disables)','触发保护时':'On activation',

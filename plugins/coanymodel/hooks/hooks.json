@@ -13,7 +13,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|mcp__coanymodel__worker_(analyze|wait))$",
+        "matcher": "^(Bash|apply_patch|mcp__coanymodel__worker_(analyze|batch|wait))$",
         "hooks": [
           {
             "type": "command",

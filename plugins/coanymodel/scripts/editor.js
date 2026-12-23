@@ -3,7 +3,7 @@ const token=location.hash.slice(1);
 history.replaceState(null,'','/');
 const bases=['https://api.deepseek.com','https://dashscope.aliyuncs.com/compatible-mode/v1',
   'https://api.moonshot.cn/v1','https://openrouter.ai/api/v1','http://127.0.0.1:8000/v1',''];
-let editing,list=[],tick,epoch=0,generated='',saving=false;
+let unverified=false,editing,list=[],tick,epoch=0,generated='',saving=false;
 async function post(op,extra={}){
   const r=await fetch('/local',{method:'POST',headers:{'Content-Type':'application/json','X-Local':token},
     body:JSON.stringify({op,revision:data?.revision,...extra})});
@@ -56,7 +56,7 @@ function detected(msg,error=false){
   $('detected').classList.toggle('error',error);
 }
 function invalidate(){
-  epoch++;clearTimeout(tick);clearTimeout(modelTimer);list=[];waiting=false;failedKey=false;
+  epoch++;clearTimeout(tick);clearTimeout(modelTimer);list=[];waiting=false;failedKey=false;unverified=false;
   $('detect').disabled=false;
   $('choices').hidden=true;$('manualId').hidden=false;
   $('err').textContent='';
@@ -76,7 +76,7 @@ function schedule(){
 }
 async function discover(){
   clearTimeout(tick);
-  const request=++epoch;waiting=true;failedKey=false;clearTimeout(modelTimer);
+  const request=++epoch;waiting=true;failedKey=false;unverified=false;clearTimeout(modelTimer);
   $('detect').disabled=true;
   detected('正在读取模型列表…');
   try{
@@ -100,7 +100,10 @@ async function discover(){
     detected('已发现 '+list.length+' 个模型'+(current&&!selected?'，当前 ID 未列出':''));
   }catch(e){
     if(request===epoch){
-      failedKey=!!$('key').value.trim() && !/HTTP (404|405|501)/.test(e.message);
+      failedKey=!(/HTTP (404|405|408|429|5[0-9]{2})/.test(e.message)||
+        ['无法连接模型接口，请检查地址或网络','无法解析模型列表','接口未返回模型列表','未找到可用模型'].includes(e.message));
+      unverified=!failedKey;
+      if(unverified){$('choices').hidden=true;$('manualId').hidden=false}
       detected(e.message+(failedKey?'':'，可手动填写'),true);
     }
   }finally{
@@ -113,7 +116,7 @@ async function discover(){
 async function openEditor(m){
   if(!await flushSettings())return;
   if(m)m=data.models.find(x=>x.alias===m.alias);
-  formChanged=false;waiting=false;failedKey=false;
+  formChanged=false;waiting=false;failedKey=false;unverified=false;
   $('modelStatus').textContent='自动保存';
   editing=m;generated='';$('modelForm').reset();invalidate();
   $('title').textContent=m?'编辑模型':'添加模型';
@@ -126,6 +129,7 @@ async function openEditor(m){
   delete $('tokens').dataset.changed;
   $('tokens').value=m?.max_tokens||2048;$('field').value=m?.token_field||'max_tokens';
   $('modelLimit').value=m?.max_parallel??'';
+  $('timeout').value=m?.timeout??'';
   updateModel();
   $('effort').value=m?.reasoning_effort||'auto';
   detected(m?'点重新检测更新模型信息':'填写地址和密钥后自动检测');
@@ -138,6 +142,29 @@ function queueModel(){
   $('modelStatus').textContent='尚未保存';
   if(!waiting&&!failedKey)modelTimer=setTimeout(saveModel,750);
 }
+async function persistModel(payload){
+  try{return await post('model',payload)}
+  catch(e){if(e.message!=='设置已在其他窗口更改')throw e}
+  const fresh=await post('read'),other=fresh.models.find(m=>m.alias===payload.alias);
+  if(editing){
+    if(!other||other.base_url!==editing.base_url)throw Error('模型已移除或地址已改变，请重新打开。');
+    const fields=['model','context_length','max_tokens','token_field','max_parallel','timeout','reasoning_effort',
+      'display_name','efforts','default_effort','max_output_tokens'];
+    const same=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+    const merged={...payload};
+    let conflict=!!payload.key && other.credential_revision!==editing.credential_revision;
+    for(const k of fields){
+      if(same(editing[k],other[k])||same(other[k],payload[k]))continue;
+      if(same(editing[k],payload[k]))merged[k]=other[k];
+      else conflict=true;
+    }
+    if(other.model!==editing.model)conflict=true;
+    if(conflict&&!confirm(tr('此模型已在另一窗口修改。使用本窗口的设置覆盖吗？')))
+      throw Error('已保留本次输入，请确认冲突后重试。');
+    if(other.model===editing.model)Object.assign(payload,merged);
+  }else if(other)throw Error('别名已存在');
+  return post('model',{...payload,revision:fresh.revision});
+}
 async function saveModel(){
   clearTimeout(modelTimer);
   if(!formChanged)return true;
@@ -145,18 +172,25 @@ async function saveModel(){
   if(!editing&&!$('key').value.trim()&&!['127.0.0.1','localhost','[::1]'].includes(host()))return false;
   const m=metadata();
   const payload={alias:$('alias').value,editing:editing?.alias,model:$('model').value.trim(),
-    base_url:base(),key:$('key').value,max_tokens:Number($('tokens').value),token_field:$('field').value,
+    base_url:base(),key:$('key').value,timeout:$('timeout').value?Number($('timeout').value):null,max_tokens:Number($('tokens').value),token_field:$('field').value,
     context_length:$('context').value?Number($('context').value):null,display_name:m.display_name,
     max_output_tokens:m.max_output_tokens,efforts:m.efforts,default_effort:m.default_effort,
     reasoning_effort:$('effort').value,max_parallel:$('modelLimit').value?Number($('modelLimit').value):null};
   saving=true;$('modelStatus').textContent='正在保存…';
   $('modelForm').inert=true;
   try{
-    const d=await post('model',payload);
+    const d=await persistModel(payload);
     editing=d.models.find(x=>x.alias===payload.alias);
     $('base').readOnly=$('alias').readOnly=$('provider').disabled=true;
     $('key').value='';$('key').placeholder='留空沿用原密钥';
     $('title').textContent='编辑模型';
+    $('modelLimit').value=editing.max_parallel??'';
+    $('timeout').value=editing.timeout??'';
+    $('tokens').value=editing.max_tokens;
+    $('field').value=editing.token_field;
+    $('context').value=editing.context_length??'';
+    $('effort').value=editing.reasoning_effort||'auto';
+    if(unverified)detected('模型列表不可用，已手动保存，尚未验证。');
     formChanged=false;render(d);
     $('modelStatus').textContent='已自动保存';
     return true;

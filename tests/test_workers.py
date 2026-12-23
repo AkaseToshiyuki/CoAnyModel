@@ -51,6 +51,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
         task = data["messages"][-1]["content"]
         if task.startswith("parallel"):
             self.server.barrier.wait(timeout=6)
+        if task.startswith("delay"):
+            time.sleep(.35)
         if task.startswith("slow"):
             time.sleep(3)
         status = 200
@@ -129,12 +131,12 @@ class Integration(unittest.TestCase):
             d = cls.rpc("mcpServerStatus/list",{"threadId":cls.tid})
             target = next(x for x in d["data"] if x["name"]=="coanymodel")
             assert target["pluginId"]=="coanymodel@coanymodel-local", target
-            assert len(target["tools"])==17, target.get("toolsError")
+            assert len(target["tools"])==18, target.get("toolsError")
             cls.entry=target["tools"]["dashboard"]
 
         else:
             entries=cls.rpc("tools/list",{})["tools"]
-            assert len(entries)==17
+            assert len(entries)==18
             cls.entry=next(t for t in entries if t["name"]=="dashboard")
         assert Path(cls.tool("models")["config"]).resolve() == cls.path.resolve(), "Expected isolated HOME"
 
@@ -572,6 +574,96 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.tool("models")["policy"]["quick"],1)
         finally:
             self.path.write_text(orig)
+
+    def batch_items(self,tasks,alias="a"):
+        step=dict(stage="review",access="shareable",intent="external",alias=alias)
+        dest=self.tool("route",steps=[step])[0]["recipient"]
+        return [dict(step,task=t,recipient=dest) for t in tasks]
+
+    def test_23_batch_parallel_barrier_and_validation(self):
+        items=self.batch_items(["parallel first","parallel second"])
+        n=len(self.http.received)
+        self.tool("batch",tasks=[items[0],dict(items[1],recipient="wrong")],fail=True)
+        self.tool("batch",tasks=[items[0],dict(items[1],access="restricted")],fail=True)
+        self.assertEqual(len(self.http.received),n)
+        results=self.tool("batch",tasks=items)
+        self.assertEqual([j.get("text") for j in results],["mock-a parallel first","mock-a parallel second"])
+        self.assertEqual(len(self.http.received),n+2)
+        for j in results:
+            self.assertIn("queue_ms",j)
+            self.assertIn("elapsed_ms",j)
+            self.tool("close",id=j["id"])
+
+    def test_24_queue_cancel_and_drain(self):
+        self.set_policy(parallel=1)
+        try:
+            n=self.tool("usage")["calls"]
+            jobs=self.tool("batch",tasks=self.batch_items(["delay A","delay B","skip"]),seconds=0)
+            self.assertEqual(jobs[-1]["status"],"queued")
+            self.assertEqual(self.tool("cancel",id=jobs[-1]["id"])["status"],"cancelled")
+            rows=self.tool("wait",wait_all=True,ids=[j["id"] for j in jobs],seconds=15)
+            self.assertEqual([r["status"] for r in rows],["completed","completed","cancelled"])
+            self.assertGreater(rows[1]["queue_ms"],300)
+            self.assertEqual(self.tool("usage")["calls"],n+2)
+            for r in rows:self.tool("close",id=r["id"])
+        finally:
+            self.set_policy()
+
+    def test_25_queue_expiry_and_network_timeout(self):
+        self.set_policy(parallel=1)
+        try:
+            n=len(self.http.received)
+            jobs=self.tool("batch",tasks=self.batch_items(["slow A","skip"]),queue_seconds=1)
+            self.assertEqual(jobs[0]["status"],"completed")
+            self.assertIn("Queue timeout",jobs[1]["error"])
+            self.assertEqual(len(self.http.received),n+1)
+            for j in jobs:self.tool("close",id=j["id"])
+            rows=self.tool("batch",tasks=self.batch_items(["slow B"],"short"))
+            self.assertEqual(rows[0]["status"],"failed")
+            self.assertEqual(rows[0]["timeout_s"],1)
+            self.assertEqual(len(self.http.received),n+2)
+            self.tool("close",id=rows[0]["id"])
+        finally:
+            self.set_policy()
+
+    def test_26_queue_daily_cap(self):
+        n=self.tool("usage")["calls"]
+        self.set_policy(parallel=1,daily_limit=n+1)
+        try:
+            items=self.batch_items(["delay A","skip"])
+            jobs=self.tool("batch",tasks=items)
+            self.assertEqual([j["status"] for j in jobs],["completed","failed"])
+            self.assertEqual(self.tool("usage")["calls"],n+1)
+            for j in jobs:self.tool("close",id=j["id"])
+        finally:
+            self.set_policy()
+
+    def test_27_batch_shared_slot_and_recheck(self):
+        orig=self.path.read_text()
+        old=routing.ROOT
+        try:
+            routing.ROOT=self.path.parent
+            self.set_policy(parallel=1)
+            items=self.batch_items(["never dispatch"])
+            n=self.tool("usage")["calls"]
+            with routing.claim_slot("other",1,1):
+                [job]=self.tool("batch",tasks=items,seconds=0)
+                self.assertEqual(job["status"],"queued")
+                self.set_policy(daily_limit=0)
+            self.assertEqual(self.done(job["id"])["status"],"failed")
+            self.assertEqual(self.tool("usage")["calls"],n)
+            self.tool("close",id=job["id"])
+        finally:
+            routing.ROOT=old
+            self.path.write_text(orig)
+
+    def test_28_preview_budgets(self):
+        self.set_policy(mode="economy")
+        try:
+            steps=[dict(stage="review",access="staged",chars=size) for size in (4000,20000,50000)]
+            self.assertEqual([r["timeout_s"] for r in self.tool("route",steps=steps)],[180,300,420])
+        finally:
+            self.set_policy()
 
     def test_22_direct_panel(self):
         def call(name,**args):

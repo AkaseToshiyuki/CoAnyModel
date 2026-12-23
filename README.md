@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.6
+# CoAnyModel 0.3.7
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -20,7 +20,7 @@ Install the Codex CLI and Python 3.9+ and use a Codex client with local plugin s
 | Linux | `sh install.sh` | `sh console.sh` |
 | macOS | `bash Install.command` | `bash Console.command` |
 
-Keep the macOS folder in place. Windows and Linux stage the plugin in the user's local data directory. The installer registers the local marketplace and sets approval mode to `prompt` for four outbound tools. On headless Linux, run the editor in a terminal and open the temporary loopback URL on the same host.
+Keep the macOS folder in place. Windows and Linux stage the plugin in the user's local data directory. The installer registers the local marketplace and sets approval mode to `prompt` for five outbound tools. On headless Linux, run the editor in a terminal and open the temporary loopback URL on the same host.
 
 Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your work and fully quit and reopen the desktop app. The language button in the top right switches between English and Chinese. Both views remember your choice locally.
 
@@ -33,7 +33,7 @@ Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your 
 
 **Reasoning effort** defaults to the provider setting and adds no extra parameter. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
 
-**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess requests return a busy error before dispatch. Leave the daily cap empty for unlimited calls (the default). Set a positive number to enforce a cap. Clear an existing cap to remove it. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
+**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess batch items wait for capacity. Single requests report busy immediately. Leave the daily cap empty for unlimited calls (the default). Set a positive number to enforce a cap. Clear an existing cap to remove it. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
 
 The sidebar syncs settings on focus and checks for changes every six seconds while visible. If two windows update the same field concurrently, the first write wins and the other window shows a conflict.
 
@@ -53,7 +53,17 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Economy and quota handoff
 
-Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default automatic request timeout is 180 seconds. Explicit model timeouts still apply. Outbound approvals stay enabled.
+Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default threshold is 4,000 characters for standard tasks. Lower effort only applies to eligible automatic work when the model is set to a higher level and supports low effort.
+
+### Parallel work and timeouts
+
+Plan with `worker_route`, then submit up to 16 independent, authorized tasks through one `worker_batch` call. Keep each exact recipient and step. Approval covers the submitted batch. The plugin snapshots the material and rechecks routing, credentials, recipient and daily limits at dispatch. Preflight failure rejects the entire batch. Once admitted, items can finish independently. Results follow input order.
+
+- Queued items wait up to 120 seconds for capacity. Set `queue_seconds` from 1 to 600. Cancellation or expiry before dispatch consumes no call.
+- Automatic Economy requests use 180 seconds for fewer than 16,000 message characters, 300 seconds from 16,000 and 420 seconds from 48,000. Other requests default to 120 seconds. Connection setup uses up to 15 seconds of this budget. Override the request budget per model in the editor (1–600 seconds). Clear it to restore automatic selection.
+- `worker_analyze` and `worker_batch` initially wait up to 30 seconds. Set `seconds` from 0 to 175 for batches. Pass only pending IDs to `worker_wait` with `wait_all=true` and `seconds=175`. Continue with the same IDs while pending. An expired wait leaves work running. A request timeout closes the local connection but the provider may continue processing. There are no automatic retries. Close finished jobs with `worker_close`.
+
+After upgrading from older versions, fully restart Codex to load the new tools and check hook trust. From 0.3.7, processes detecting changed plugin files stop new dispatches and request a restart. The editor merges independent model changes, asks about conflicts and permits manual entry after temporary discovery failures. Authentication failures still require a corrected key.
 
 ## Task flow protection
 
@@ -62,6 +72,8 @@ Under **Routing → Task flow protection**, independently set the remaining 5-ho
 The separate planning warning defaults to 90% used. It asks Codex to save the goal, plan, progress and acceptance criteria in per-project, per-session private plain-text files under `~/.config/codex-model-workers/.handoffs/`. Set this warning to zero to disable planning.
 
 When active, [UserPromptSubmit](https://learn.chatgpt.com/docs/hooks) blocks a new native prompt and requests the protected chat panel. It cannot undo inference in progress. New text is a private plain-text draft under `~/.config/codex-model-workers/.drafts/`, valid for ten minutes. Expired files are removed when drafts are next checked.
+
+When local checks find no usable credentials, a paused or exhausted daily limit, no available slot or a draft write failure, the prompt stays in Codex. These checks do not contact the provider.
 
 In **Protected chat**, check the recipient and draft ID, load the draft, optionally review and attach the matching plan, then send. Further messages go directly to the external provider with the current panel history. Replies appear in the panel. It sends no other chats or workspace attachments. Refreshing clears panel history. Normal native routing resumes when the threshold clears. If the sidebar is unavailable, use the same tab in the standalone local editor. For local file operations, use the separate terminal.
 

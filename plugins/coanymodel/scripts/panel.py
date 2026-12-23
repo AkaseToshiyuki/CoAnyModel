@@ -135,6 +135,7 @@ def call(name,args):
             if op!="preview":
                 for m in result["models"]:
                     m.pop("base_url",None)
+                    m.pop("credential_revision",None)
                 result.pop("config",None)
             return {"content":[{"type":"text","text":"CoAnyModel"}],"structuredContent":result}
     except rt.Problem as err:

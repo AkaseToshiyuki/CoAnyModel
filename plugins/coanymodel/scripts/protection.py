@@ -16,13 +16,36 @@ LIFETIME=600
 HERE=Path(__file__).resolve().parent
 
 
-def state(policy,refresh=True):
+def state(policy,refresh=True,async_refresh=False):
     enabled=policy["protection"]
-    result=quota.current(policy["warn_at"],refresh=refresh,monitor=bool(enabled))
+    result=quota.current(policy["warn_at"],refresh=refresh,monitor=bool(enabled),async_refresh=async_refresh)
     limits={"5h":policy["protect5"],"7d":policy["protect7"]}
     hit=[r["window"] for r in result["windows"]
          if enabled and r["window"] in limits and r["used"]>=100-limits[r["window"]]]
     return dict(result,active=bool(hit),triggered=hit)
+
+
+def unavailable(models,policy,usage=None,check_slots=False):
+    """Local readiness only. Do not probe providers or reserve a billable call."""
+    import server
+    limit=policy["daily_limit"]
+    if limit==0:
+        return "外部调用已暂停"
+    if limit is not None and (usage if usage is not None else rt.usage())["calls"]>=limit:
+        return "已达到每日上限"
+    busy=False
+    for alias,m in models.items():
+        try:
+            server.key(m)
+            if check_slots:
+                with rt.claim_slot(alias,policy["parallel"],m.get("max_parallel",32)):
+                    pass
+            return ""
+        except rt.Busy:
+            busy=True
+        except (rt.Problem,OSError):
+            continue
+    return "外部模型正忙" if busy else "没有可用的模型或密钥"
 
 
 def folder():

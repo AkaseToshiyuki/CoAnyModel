@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import threading
+import time
 
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import routing as rt
@@ -31,7 +32,28 @@ LIMIT = 120000
 LOCK = threading.Condition()
 OUTPUT = threading.Lock()
 JOBS = {}
-ACTIVE = {"running", "cancelling"}
+ACTIVE = {"queued", "running", "cancelling"}
+STOPPING = False
+VERSION="0.3.7"
+RELOAD="CoAnyModel 已更新，请重启 Codex 加载新版。Restart Codex to reload CoAnyModel."
+
+
+def build_stamp():
+    """Compare the live plugin files to the process that loaded them."""
+    root=Path(__file__).absolute().parent
+    files=[root.parent/".codex-plugin"/"plugin.json",root.parent/".mcp.json"]
+    files.extend(sorted(p for p in root.glob("*") if p.suffix in (".py",".js",".html")))
+    return tuple((p.name,st.st_ino,st.st_size,st.st_mtime_ns) for p in files for st in (p.stat(),))
+
+
+LOADED=build_stamp()
+
+
+def outdated():
+    try:
+        return LOADED!=build_stamp()
+    except OSError:
+        return True
 
 
 def private_read(path, size):
@@ -109,18 +131,23 @@ def inventory():
         except Problem as exc:
             state = str(exc)
         result.append(dict(alias=alias, model=m["model"], host=endpoint(m["base_url"]).hostname,
-                           credentials=state, max_parallel=m.get("max_parallel"),
+                           credentials=state, max_parallel=m.get("max_parallel"), timeout=m.get("timeout"),
                            reasoning_effort=m.get("reasoning_effort","auto"),
                            max_tokens=m.get("max_tokens",2048), token_field=m.get("token_field","max_tokens"),
                            **{k:m[k] for k in catalog.FIELDS if k in m}))
-    return dict(models=result, routes=routes, policy=policy, config=str(CONFIG), network_checked=False)
+    return dict(models=result,routes=routes,policy=policy,config=str(CONFIG),network_checked=False,
+                version=VERSION,needs_reload=outdated())
 
 
 def plan(models,routes,policy,step):
     result = rt.decide(models,routes,policy,step)
     if result["route"]=="external":
         try:
-            key(models[result["alias"]])
+            model=models[result["alias"]]
+            key(model)
+            effective=economy.settings(model,policy,step)
+            result.update(timeout_s=effective.get("timeout",120),
+                          effort=effective.get("reasoning_effort","auto"))
             check(policy["daily_limit"] is None or rt.usage()["calls"]<policy["daily_limit"],"Daily limit reached")
         except Problem as exc:
             strict = result["rule"].startswith("external:") or step.get("intent")=="external"
@@ -149,8 +176,14 @@ def infer(req):
     if req["token"]:
         headers["Authorization"] = "Bearer " + req["token"]
     cls = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
-    conn = cls(url.hostname, url.port, timeout=m.get("timeout",120))
+    budget=m.get("timeout",120)
+    conn=cls(url.hostname,url.port,timeout=min(15,budget))
     try:
+        try:
+            conn.connect()
+        except TimeoutError:
+            raise Problem("API timeout connecting to provider")
+        conn.sock.settimeout(budget)
         conn.request("POST",url.path.rstrip("/") + "/chat/completions",
                      json.dumps(body,ensure_ascii=False).encode(),headers)
         response = conn.getresponse()
@@ -259,6 +292,7 @@ def collect(job, proc, request):
     if blocks and "text" in result:
         result["literal_matches"]=economy.evidence(result["text"],blocks)
     with LOCK:
+        job["elapsed_ms"]=round((time.monotonic()-job["_started"])*1000)
         job.pop("_proc",None)
         if job["status"] == "cancelling":
             job.update(status="cancelled",notice="Local connection closed. Remote processing may continue.")
@@ -272,12 +306,12 @@ def collect(job, proc, request):
 
 def worker_script():
     script=Path(__file__).absolute()
-    check(script.is_file(),"Plugin updated. Restart Codex to reload CoAnyModel before sending.")
+    check(script.is_file() and not outdated(),RELOAD)
     return str(script)
 
 
-def start(args, prior=None, session=""):
-    script=worker_script()
+def prepare(args, prior=None, session=""):
+    worker_script()
     session=session or (prior or {}).get("_session","")
     models, routes, policy = config()
     task = args.get("task")
@@ -312,13 +346,32 @@ def start(args, prior=None, session=""):
     if compact and sources:
         history[0]["content"]+=economy.GUIDANCE
     messages = history + [{"role":"user","content":task}]
-    check(sum(len(x["content"]) for x in messages)<=LIMIT, "Conversation exceeds 120000 characters")
-    m = models[alias]
-    request = dict(settings=economy.settings(m,policy,step), token=key(m), messages=messages)
+    size=sum(len(x["content"]) for x in messages)
+    check(size<=LIMIT, "Conversation exceeds 120000 characters")
+    m=models[alias]
+    return dict(id=ident,role=role,alias=alias,requested_model=m["model"],status="queued",
+                _session=session,_compact=compact,_sources=sources if compact else [],_step=step,
+                stage=step["stage"],recipient=decision["recipient"],access=step["access"],
+                turn=(prior["turn"]+1 if prior else 1),_settings=m,_messages=messages,
+                _chars=size,_queued=time.monotonic())
+
+
+def launch(job):
+    # The authorized input is frozen. Recheck the recipient, policy and key at dispatch.
+    script=worker_script()
+    models,routes,policy=config()
+    alias=job["alias"]
+    decision=plan(models,routes,policy,job["_step"])
+    check(decision["route"]=="external" and decision["recipient"]==job["recipient"],
+          "Routing changed or no longer available. Run worker_route again.")
+    m=models[alias]
+    check(m==job["_settings"],"Model settings changed before dispatch")
+    settings=economy.settings(m,policy,job["_step"],job["_chars"])
+    request=dict(settings=settings,token=key(m),messages=job["_messages"])
     slot = rt.claim_slot(alias, policy["parallel"], m.get("max_parallel",32))
     row = None
     try:
-        row = rt.reserve(alias,step["stage"],sum(len(x["content"]) for x in messages),policy["daily_limit"],session)
+        row=rt.reserve(alias,job["stage"],job["_chars"],policy["daily_limit"],job["_session"])
         proc = subprocess.Popen([sys.executable,"-I","-B",script,"--infer"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             env=platform.child_env(),
@@ -329,13 +382,77 @@ def start(args, prior=None, session=""):
             raise
         rt.finish(row,{"status":"failed","error":"Could not start"})
         raise Problem("Could not start the model request")
-    job = dict(id=ident, role=role, alias=alias, requested_model=m["model"], status="running",
-               _session=session,_compact=compact,_sources=sources if compact else [],_slot=slot,_row=row,_step=step,stage=step["stage"],recipient=decision["recipient"],
-               access=step["access"],
-               turn=(prior["turn"]+1 if prior else 1), _settings=m, _proc=proc)
-    JOBS[ident] = job
+    now=time.monotonic()
+    job.update(status="running",_slot=slot,_row=row,_proc=proc,_started=now,
+               queue_ms=round((now-job["_queued"])*1000),timeout_s=settings.get("timeout",120))
+    job.pop("_messages")
+    JOBS[job["id"]]=job
     threading.Thread(target=collect,args=(job,proc,request),daemon=True).start()
+
+
+def start(args,prior=None,session=""):
+    job=prepare(args,prior,session)
+    launch(job)
     return public(job)
+
+
+def fail_pending(job,error):
+    job.update(status="failed",error=error)
+    job.pop("_messages",None)
+    job.pop("_sources",None)
+
+
+def schedule(jobs,queue_seconds):
+    # One coordinator per batch. Only unstarted jobs waiting for a slot may be revisited.
+    with LOCK:
+        while not STOPPING:
+            pending=False
+            changed=False
+            for job in jobs:
+                if job["status"]!="queued":
+                    continue
+                if time.monotonic()-job["_queued"]>=queue_seconds:
+                    changed=True
+                    fail_pending(job,"Queue timeout. Request was not sent.")
+                    continue
+                try:
+                    launch(job)
+                except rt.Busy:
+                    pending=True
+                    continue
+                except Problem as exc:
+                    fail_pending(job,str(exc))
+                except Exception:
+                    fail_pending(job,"Could not start the model request")
+                changed=True
+            # Two waiting batches must not wake each other unless a job actually changed.
+            if changed:
+                LOCK.notify_all()
+            if not pending:
+                return
+            LOCK.wait(timeout=0.5)
+
+
+def batch(a,session):
+    items=a["tasks"]
+    seconds=a.get("seconds",30)
+    queue_seconds=a.get("queue_seconds",120)
+    check(isinstance(items,list) and 1<=len(items)<=16,"Use 1–16 tasks")
+    check(type(seconds) is int and 0<=seconds<=175,"Invalid wait time")
+    check(type(queue_seconds) is int and 1<=queue_seconds<=600,"Invalid queue timeout")
+    check(not STOPPING,"Server is closing")
+    check(len(JOBS)+len(items)<=32,"Close unused workers before creating more")
+    _,props,required=SPECS["worker_spawn"]
+    jobs=[]
+    for item in items:
+        check(isinstance(item,dict) and set(required)<=set(item)<=set(props),"Invalid batch item")
+        jobs.append(prepare(item,session=session))
+    # No requests are dispatched before the entire batch passes validation.
+    for job in jobs:
+        JOBS[job["id"]]=job
+    threading.Thread(target=schedule,args=(jobs,queue_seconds),daemon=True).start()
+    LOCK.wait_for(lambda:all(j["status"] not in ACTIVE for j in jobs),timeout=seconds)
+    return [public(j,limit=1600) for j in jobs]
 
 
 STRING = {"type":"string","minLength":1}
@@ -367,7 +484,8 @@ SPECS = {
     "worker_list": ("List worker IDs and status for this MCP process, without answers.",{},[]),
     "worker_wait": ("Wait for any target to finish. Returns current state and latest answers. "
                     "Poll only unfinished IDs; never resend on timeout.",
-                    {"ids":{"type":"array","items":STRING,"minItems":1,"maxItems":32},
+                    {"wait_all":{"type":"boolean","description":"Wait for every pending ID in a batch."},
+                     "ids":{"type":"array","items":STRING,"minItems":1,"maxItems":32},
                      "seconds":{"type":"integer","minimum":0,"maximum":175},
                      "offset":{"type":"integer","minimum":0,"description":"Character offset from next_offset."},
                      "limit":{"type":"integer","minimum":1,"maximum":12000,"description":"Page size, default 1600 characters."}},["ids"]),
@@ -378,9 +496,18 @@ SPECS = {
 }
 SPECS["worker_analyze"] = (
     "One-call external analysis on authorized material. For staged files send filenames once, no parallel reread. Returns literal_matches for local spot checks. "
-    "If still running after 185s, use worker_wait with the returned id. Do not resend.",
+    "If still running after 30s, use worker_wait with the returned id. Do not resend.",
     SPECS["worker_spawn"][1], SPECS["worker_spawn"][2])
-SEND = {"worker_spawn","worker_analyze","worker_followup"}
+SPECS["worker_batch"]=(
+    "Send independent approved tasks concurrently. Use each exact worker_route recipient. "
+    "Results follow input order. For queued/running IDs use worker_wait with wait_all=true. Never resend.",
+    {"tasks":{"type":"array","minItems":1,"maxItems":16,"items":{
+        "type":"object","properties":SPECS["worker_spawn"][1],"required":SPECS["worker_spawn"][2],
+        "additionalProperties":False}},
+     "seconds":{"type":"integer","minimum":0,"maximum":175,"description":"Initial wait only, default 30."},
+     "queue_seconds":{"type":"integer","minimum":1,"maximum":600,"description":"Slot wait budget, default 120."}},
+    ["tasks"])
+SEND={"worker_spawn","worker_analyze","worker_followup","worker_batch"}
 TOOLS = [dict(name=k,description=d,annotations={
     "readOnlyHint":k not in SEND|{"worker_close","worker_cancel","worker_handoff"},
     "openWorldHint":k in SEND,"destructiveHint":k=="worker_close",
@@ -401,6 +528,8 @@ def call(name,a,session=""):
     for k,v in a.items():
         if props[k]["type"]=="string":
             check(isinstance(v,str) and v.strip(),"Expected nonempty string: "+k)
+    if name in {"worker_route","worker_handoff"}:
+        worker_script()
     if name=="worker_handoff":
         return quota.save_plan(a)
     if name=="worker_usage":
@@ -415,11 +544,13 @@ def call(name,a,session=""):
     if name=="worker_models":
         return inventory()
     with LOCK:
+        if name=="worker_batch":
+            return batch(a,session)
         if name=="worker_spawn":
             return start(a,session=session)
         if name=="worker_analyze":
             job = lookup(start(a,session=session)["id"])
-            LOCK.wait_for(lambda:job["status"] not in ACTIVE,timeout=185)
+            LOCK.wait_for(lambda:job["status"] not in ACTIVE,timeout=30)
             # Return short reports in one tool response. Longer answers retain normal paging.
             return public(job,limit=3200 if job.get("_compact") else 1600)
         if name=="worker_list":
@@ -433,13 +564,20 @@ def call(name,a,session=""):
             check(type(offset) is int and 0<=offset<=60000 and type(limit) is int and 1<=limit<=12000,
                   "Invalid result page")
             targets = [lookup(i) for i in ids]
-            LOCK.wait_for(lambda:any(j["status"] not in ACTIVE for j in targets),timeout=seconds)
+            check(type(a.get("wait_all",False)) is bool,"Invalid wait mode")
+            done=all if a.get("wait_all") else any
+            LOCK.wait_for(lambda:done(j["status"] not in ACTIVE for j in targets),timeout=seconds)
             return [public(j,offset,limit) for j in targets]
         job = lookup(a["id"])
         if name=="worker_followup":
             return start(a,job,session)
         if name=="worker_cancel":
-            if job["status"]=="running":
+            if job["status"]=="queued":
+                job.update(status="cancelled",notice="Cancelled before dispatch")
+                job.pop("_messages",None)
+                job.pop("_sources",None)
+                LOCK.notify_all()
+            elif job["status"]=="running":
                 job["status"]="cancelling"
                 job["_proc"].kill()
             return public(job)
@@ -458,6 +596,11 @@ def reply(i, result=None, error=None):
 def invoke(i,params):
     try:
         if params.get("name") in panel.INDEX:
+            if outdated():
+                if params["name"]=="dashboard":
+                    reply(i,{"content":[{"type":"text","text":RELOAD}],"structuredContent":{"needs_reload":True}})
+                    return
+                raise Problem(RELOAD)
             reply(i,panel.call(params["name"],params.get("arguments",{})))
             return
         meta=params.get("_meta")
@@ -472,6 +615,7 @@ def invoke(i,params):
 
 
 def serve():
+    global STOPPING
     try:
         for line in sys.stdin.buffer:
             try:
@@ -484,7 +628,7 @@ def serve():
             i, method, params = r["id"], r.get("method"), r.get("params") or {}
             if method=="initialize":
                 reply(i,dict(protocolVersion="2025-06-18",capabilities={"tools":{},"resources":{}},
-                             serverInfo={"name":"coanymodel","version":"0.3.6"}))
+                             serverInfo={"name":"coanymodel","version":VERSION}))
             elif method=="ping":
                 reply(i,{})
             elif method=="tools/list":
@@ -494,11 +638,13 @@ def serve():
             elif method=="resources/read":
                 uri=params.get("uri")
                 if isinstance(uri,str) and uri in panel.RESOURCE_URIS:
-                    reply(i,{"contents":[{**panel.resource(),"uri":uri}]})
+                    resource=({**panel.RESOURCE,"text":'<meta charset="utf-8"><p>'+RELOAD+'</p>'}
+                              if outdated() else panel.resource())
+                    reply(i,{"contents":[{**resource,"uri":uri}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})
             elif method=="tools/call":
-                if isinstance(params,dict) and params.get("name") in ("worker_wait","worker_analyze"):
+                if isinstance(params,dict) and params.get("name") in ("worker_wait","worker_analyze","worker_batch","coanymodel_direct"):
                     threading.Thread(target=invoke,args=(i,params),daemon=True).start()
                 else:
                     invoke(i,params)
@@ -508,6 +654,8 @@ def serve():
                 reply(i,error={"code":-32601,"message":"Method not found"})
     finally:
         with LOCK:
+            STOPPING=True
+            LOCK.notify_all()
             for job in JOBS.values():
                 if "_proc" in job:
                     job["_proc"].kill()

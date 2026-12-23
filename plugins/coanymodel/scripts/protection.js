@@ -12,20 +12,29 @@ function appendMessage(label,text){
   const line=el('article');line.append(el('small',label),el('div',text));
   $('dialogue').append(line);line.scrollIntoView({block:'nearest'});
 }
+function syncOptions(id,rows,selected){
+  const select=typeof id==='string'?$(id):id;
+  if(rows.length===select.options.length&&rows.every(([value,text],i)=>
+      select.options[i].value===value&&select.options[i].text===text)){
+    if(selected&&select.value!==selected)select.value=selected;
+    return;
+  }
+  options(select,rows,selected);
+}
 function protectionView(d){
   const active=!!d.quota?.active;
   const choices=d.models.filter(m=>m.credentials==='configured');
   const alias=picker.value||d.routes.analyst;
   if(!inFlight){
     const selected=choices.find(m=>m.alias===alias)||choices[0];
-    options(picker,choices.map(m=>[m.alias,m.alias+' · '+m.model+' · '+m.host]),selected?.alias||'');
+    syncOptions(picker,choices.map(m=>[m.alias,m.alias+' · '+m.model+' · '+m.host]),selected?.alias||'');
   }
-  $('directSend').disabled=inFlight||!picker.value||d.policy.daily_limit===0;
-  $('protectionState').textContent=active?'保护中 · 外部模型':'外部模型直连';
+  $('directSend').disabled=inFlight||!picker.value||!!d.quota?.unavailable||d.policy.daily_limit===0;
+  $('protectionState').textContent=d.quota?.unavailable||(active?'保护中 · 外部模型':'外部模型直连');
   $('guardTab').classList.toggle('activeGuard',active);
   const drafts=d.drafts||[],mostRecent=drafts[0]?.key||'';
   const selected=drafts.find(x=>x.key===$('pending').value)?.key||mostRecent;
-  options('pending',drafts.map(x=>[x.key,x.key.slice(0,8)+' · '+new Date(x.created*1000).toLocaleString()]),selected);
+  syncOptions('pending',drafts.map(x=>[x.key,x.key.slice(0,8)+' · '+new Date(x.created*1000).toLocaleString()]),selected);
   $('draftBox').hidden=!drafts.length;
   if((active&&!lastActive||mostRecent&&lastDraft!==mostRecent)&&!inFlight&&!dirty&&!$('modal')?.open){
     $('guardTab').click();
@@ -83,7 +92,8 @@ $('directSend').onclick=async()=>{
     }
   }catch(e){$('chatStatus').textContent=e.message}
   finally{
-    inFlight=false;picker.disabled=box.disabled=$('directSend').disabled=$('newChat').disabled=false;
+    inFlight=false;picker.disabled=box.disabled=$('newChat').disabled=false;
+    protectionView(data);
     box.focus();syncView();
   }
 };

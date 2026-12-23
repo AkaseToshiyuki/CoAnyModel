@@ -19,6 +19,12 @@ def context(after=False):
     state=protection.state(p)
     if p["protection"]:
         if state["active"]:
+            try:
+                unavailable=protection.unavailable(models,p,check_slots=True)
+            except Exception:
+                unavailable="无法确认外部模型状态"
+            if unavailable:
+                return "CoAnyModel 保护暂不可用（"+unavailable+"）。本轮保留在 Codex，不外发。"
             if after:
                 return ("Task protection active. Stop further analysis and tool work. Save a brief local checkpoint "
                         "if needed, then direct the user to the CoAnyModel protection panel.")
@@ -28,6 +34,8 @@ def context(after=False):
                 key=protection.stage(event)
             except Exception:
                 pass
+            if not key:
+                return "CoAnyModel 无法暂存草稿，本轮保留在 Codex，不外发。"
             if p["auto_open"]:
                 protection.open_panel()
             reason="任务流程保护 · "+"/".join(state["triggered"])+" · 已暂停 Codex 推理。"
@@ -40,9 +48,11 @@ def context(after=False):
     msg="CoAnyModel "+p["mode"]+". Codex only: "+(keep or "none")+". Required: "+(", ".join(pins) or "none")+". "
     if p["mode"]=="economy" and p["daily_limit"]!=0:
         msg+=("For batches or "+str(p["threshold"])+" characters or more, use worker_route once BEFORE reading, "
-              "intent=auto, omit alias, bulk for batches. If external, call worker_analyze once with normal approval. "
+              "intent=auto, omit alias, bulk for batches. For independent external tasks use ONE worker_batch, "
+              "not serial worker_analyze calls. If unavailable on an older host, spawn each via worker_spawn before waiting. "
+              "Use worker_analyze for a single task. Keep normal approval. "
               "For staged inputs pass filenames only. Never analyze in parallel or reopen the source. "
-              "Use literal_matches and verify only disputed details. Report errors without resending. Wait for the tool result without polling. ")
+              "Use literal_matches and verify only disputed details. Wait on pending IDs together via worker_wait(wait_all=true, seconds=175). Never resend. ")
     msg+="Keep private data local. Respect local-only requests. Report blocked pins."
     if after:
         msg=""

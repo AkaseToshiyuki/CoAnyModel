@@ -1,5 +1,6 @@
 """Offline routing and a cross-process daily limit. No prompt or result is logged."""
 import datetime
+from functools import lru_cache
 import json
 import re
 import platform_io as platform
@@ -33,6 +34,10 @@ ACCESS = ("restricted","staged","shareable")
 
 class Problem(Exception):
     pass
+
+
+class Busy(Problem):
+    """No HTTP request or usage reservation has been made yet."""
 
 
 def check(value,message):
@@ -134,8 +139,10 @@ def claim_slot(alias, total, per_model):
                 except BlockingIOError:
                     active += 1
                     same += f.read(49).rstrip()==alias.encode()
-        check(active<total, "Concurrency limit reached")
-        check(same<per_model, "Model concurrency limit reached")
+        if active>=total:
+            raise Busy("Concurrency limit reached")
+        if same>=per_model:
+            raise Busy("Model concurrency limit reached")
         slot = opened(free or str(active)+".slot")
         try:
             platform.lock(slot,False)
@@ -254,6 +261,21 @@ def finish(row,job):
         db.commit()
 
 
+@lru_cache(maxsize=1)
+def _titles(index,stamp,ids):
+    # Cache only the requested titles and invalidate on index or session changes.
+    titles={}
+    with index.open(encoding="utf-8") as stream:
+        for line in stream:
+            try:
+                item=json.loads(line)
+                if item["id"] in ids and isinstance(item.get("thread_name"),str):
+                    titles[item["id"]]=item["thread_name"][:96]
+            except (ValueError,KeyError,TypeError):
+                continue
+    return titles
+
+
 def recent():
     if not DB.exists():
         return []
@@ -268,14 +290,8 @@ def recent():
         index=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")/"session_index.jsonl"
         titles={}
         try:
-            with index.open(encoding="utf-8") as stream:
-                for line in stream:
-                    try:
-                        item=json.loads(line)
-                        if item["id"] in ids and isinstance(item.get("thread_name"),str):
-                            titles[item["id"]]=item["thread_name"][:96]
-                    except (ValueError,KeyError,TypeError):
-                        continue
+            st=index.stat()
+            titles=_titles(index,(st.st_ino,st.st_size,st.st_mtime_ns),frozenset(ids))
         except (OSError,UnicodeError):
             pass
         for r in rows:
