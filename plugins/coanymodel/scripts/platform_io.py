@@ -46,10 +46,16 @@ def open_file(path, writable=False, private=False):
     try:
         st=os.fstat(f.fileno())
         check_path(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or not os.path.samestat(st,path.stat()):
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1:
             raise OSError("Expected an ordinary file")
         if WINDOWS:
+            # Compare two handles. Path stat and fstat can use different file IDs on Windows.
+            with open(path,"rb",buffering=0) as other:
+                if not os.path.sameopenfile(f.fileno(),other.fileno()):
+                    raise OSError("File changed during open")
             win_acl.verify(f,private)
+        elif not os.path.samestat(st,path.stat()):
+            raise OSError("File changed during open")
         if not WINDOWS and st.st_uid!=os.getuid():
             raise OSError("Unexpected owner")
         return f

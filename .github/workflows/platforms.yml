@@ -1,11 +1,14 @@
 name: Platform checks
 on:
   push:
-    branches: ['test/cross-platform-0.3.4']
+    branches: [main, 'test/cross-platform-0.3.4']
     paths:
       - 'plugins/**'
       - 'tests/**'
       - 'install*.py'
+      - '*.cmd'
+      - '*.sh'
+      - '*.command'
       - '.github/workflows/platforms.yml'
 permissions:
   contents: read
@@ -29,6 +32,9 @@ jobs:
           node-version: '22'
       - run: npm install -g @openai/codex
       - run: codex --version
-      - run: python -B tests/test_workers.py
-      - run: python -B tests/test_workers.py --codex
       - run: python -B tests/test_platform.py
+        if: ${{ !cancelled() }}
+      - run: python -B tests/test_workers.py
+        if: ${{ !cancelled() }}
+      - run: python -B tests/test_workers.py --codex
+        if: ${{ !cancelled() }}

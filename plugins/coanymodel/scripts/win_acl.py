@@ -41,15 +41,16 @@ def sid_text(sid):
         free(result)
 
 
-@lru_cache(maxsize=1)
-def user_sid():
+@lru_cache(maxsize=2)
+def token_sid(info=1):
+    # TokenUser (1) and TokenOwner (4) both start with a SID pointer.
     token=w.HANDLE()
     require(open_token(w.HANDLE(-1),8,byref(token)))
     try:
         size=w.DWORD()
-        get_token(token,1,None,0,byref(size))
+        get_token(token,info,None,0,byref(size))
         data=c.create_string_buffer(size.value)
-        require(get_token(token,1,data,size,byref(size)))
+        require(get_token(token,info,data,size,byref(size)))
         return sid_text(ptr.from_buffer(data))
     finally:
         close(token)
@@ -58,7 +59,7 @@ def user_sid():
 def protect(path):
     descriptor=ptr()
     flags="OICI" if path.is_dir() else ""
-    require(from_sddl("D:P(A;"+flags+";FA;;;"+user_sid()+")",1,byref(descriptor),None))
+    require(from_sddl("D:P(A;"+flags+";FA;;;"+token_sid()+")",1,byref(descriptor),None))
     try:
         require(set_security(str(path),0x80000004,descriptor))
     finally:
@@ -72,13 +73,15 @@ def verify(stream,private):
     if error:
         raise c.WinError(error)
     try:
-        if not owner.value or sid_text(owner)!=user_sid():
+        # Elevated Windows sessions may create files owned by Administrators.
+        owner_sid=sid_text(owner) if owner.value else None
+        if owner_sid!=token_sid() and not (owner_sid=="S-1-5-32-544" and owner_sid==token_sid(4)):
             raise PermissionError("Unexpected file owner")
         if not private:
             return
         if not dacl.value:
             raise PermissionError("Unprotected file")
-        allowed={user_sid(),"S-1-5-18","S-1-5-32-544"}
+        allowed={token_sid(),"S-1-5-18","S-1-5-32-544"}
         count=c.c_ushort.from_address(dacl.value+4).value
         for i in range(count):
             ace=ptr()

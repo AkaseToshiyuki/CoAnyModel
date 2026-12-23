@@ -101,6 +101,8 @@ class Integration(unittest.TestCase):
         models["b"]["token_field"] = "max_completion_tokens"
         cls.path.write_text(json.dumps(dict(models=models,routes={"reviewer":"a","tester":"b"})))
         cls.path.chmod(0o600)
+        with routing.platform.open_file(cls.path,private=True):
+            pass
         if CODEX:
             stage=home/"test marketplace"
             subprocess.run([sys.executable,"-I","-B",str(BASE/"install.py"),"--stage",str(stage)],env=env,cwd=home,check=True)

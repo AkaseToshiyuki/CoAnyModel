@@ -19,6 +19,8 @@ class PlatformTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             secret=Path(tmp)/"keys"/"mock"
             platform_io.save(secret,"sample-token")
+            with platform_io.open_file(secret,private=True):
+                pass
             self.assertEqual(server.private_read(secret,8192),"sample-token")
             if os.name=="nt":
                 self.assertNotIn(b"sample-token",secret.read_bytes())
