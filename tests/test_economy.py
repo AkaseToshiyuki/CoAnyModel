@@ -450,6 +450,17 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(hits[1]["context"],"3 start\n5 end")
         self.assertLessEqual(sum(len(h.get("context","")) for h in hits),1100)
 
+    def test_focused_review(self):
+        for request in ("审查缓存模块，确认何时失效", "核对这个补丁是否重用会话，审查结果要有证据",
+                        "Review this module and verify how it retries",
+                        "Review the client, check whether it caches requests"):
+            self.assertIsNone(rt.economy_stage(request),request)
+        for request in ("审查日志序列化", "通读所有模块，审查并核实是否存在资源泄漏",
+                        "Review the cross-file impact and verify when the feature activates",
+                        "Full review of the queue. Confirm whether errors are retried."):
+            self.assertEqual(rt.economy_stage(request),"review",request)
+        self.assertEqual(rt.economy_stage("诊断故障根因并确认何时发生"),"logs")
+
     def test_policy_matrix(self):
         models=server.config()[0]
         roles=dict.fromkeys(server.ROLES,"sample")

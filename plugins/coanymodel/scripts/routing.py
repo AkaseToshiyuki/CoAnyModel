@@ -120,6 +120,18 @@ ECONOMY_TASKS=(
 INBOX_NAME=re.compile(r"(?<![\w./\\-])[\w-][\w.-]{0,174}\.(?:diff|patch|txt|log|md|csv|tsv)(?![\w.])",re.I)
 
 
+def focused_review(prompt):
+    """A bounded behaviour check is usually cheaper as a local code search."""
+    if re.search(r"通读|逐行|全量|全面|完整审查|跨模块|跨文件|根因|找出.{0,12}(?:缺陷|漏洞|问题)|"
+                 r"full (?:review|audit)|cross[- ](?:file|module)|read (?:all|every)|find (?:bugs|defects)",
+                 prompt,re.I):
+        return False
+    check_requested=re.search(r"核实|核对|确认|查证|验证|\b(?:verify|confirm|check)\b",prompt,re.I)
+    behaviour=re.search(r"是否|如何|何时|在哪|哪些|有没有|会不会|"
+                        r"\b(?:whether|if|how|when|where|which)\b",prompt,re.I)
+    return bool(check_requested and behaviour)
+
+
 def economy_stage(prompt):
     if not isinstance(prompt,str) or not prompt.strip() or len(prompt)>2048:
         return None
@@ -132,6 +144,8 @@ def economy_stage(prompt):
         return None
     for stage,pattern in ECONOMY_TASKS:
         if re.search(pattern,prompt,re.I):
+            if stage=="review" and focused_review(prompt):
+                return None
             return stage
     return None
 
