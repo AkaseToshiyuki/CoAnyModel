@@ -6,6 +6,10 @@ CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text ta
 
 ![CoAnyModel routing dashboard with a simulated model](docs/en.png)
 
+## Call history
+
+Usage shows the last 100 external calls, newest first. Expand a local title or short ID to see the full session ID. Older calls and hosts without an ID show “Session unavailable”. Protected chats and terminal continuations use the originating session when available or a separate ID. Titles are resolved from the local session index. The database stores call metadata and error categories without prompts, answers, keys or titles. Older details are replaced with 30-day aggregates by date, alias and stage to preserve daily limits and totals. Restart Codex after upgrading to reload the plugin in existing chats.
+
 ## Install
 
 Install the Codex CLI and Python 3.9+ and use a Codex client with local plugin support. [Download the ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip) or clone the repository. Run the commands from the extracted folder.

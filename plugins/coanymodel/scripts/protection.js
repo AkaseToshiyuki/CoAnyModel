@@ -1,8 +1,10 @@
 // Both the Codex panel and the independent localhost editor call the same backend.
 let transcript=[],recipient='',inFlight=false,draftKey='',lastActive=false,lastDraft='';
+const newChatId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+let chat=newChatId(),originSession='';
 const picker=$('chatModel'),box=$('compose');
 function resetChat(){
-  transcript=[];recipient='';draftKey='';
+  transcript=[];recipient='';draftKey='';chat=newChatId();originSession='';
   $('dialogue').replaceChildren();box.value='';$('chatStatus').textContent='';
   $('savedPlan').value='';$('planBox').hidden=true;$('includePlan').checked=false;
 }
@@ -36,7 +38,7 @@ $('loadDraft').onclick=async()=>{
   if((transcript.length||box.value)&&!confirm(tr('清空当前面板对话并载入草稿？')))return;
   try{
     const draft=await post('draft',{key,discard:false});
-    resetChat();draftKey=key;box.value=draft.text;
+    resetChat();draftKey=key;originSession=draft.session||'';box.value=draft.text;
     $('savedPlan').value=draft.plan;$('planBox').hidden=!draft.plan;box.focus();
   }catch(e){say(e.message)}
 };
@@ -70,7 +72,7 @@ $('directSend').onclick=async()=>{
   inFlight=true;picker.disabled=box.disabled=$('directSend').disabled=$('newChat').disabled=true;
   $('chatStatus').textContent='等待外部模型…';
   try{
-    const r=await post('direct',{alias:m.alias,revision:data.revision,destination:m.destination,messages});
+    const r=await post('direct',{chat,origin:originSession,alias:m.alias,revision:data.revision,destination:m.destination,messages});
     transcript=[...messages,r.text];recipient=m.destination;
     appendMessage(tr('你'),prompt);appendMessage(r.model,r.text);
     box.value='';$('planBox').hidden=true;

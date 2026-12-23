@@ -239,7 +239,13 @@ def material(alias, names, blocks):
 def collect(job, proc, request):
     try:
         raw, _ = proc.communicate(json.dumps(request).encode(), timeout=request["settings"].get("timeout",120))
-        result = json.loads(raw)
+        if proc.returncode:
+            result={"error":("Worker exited with code %s. Restart Codex if the plugin was updated." % proc.returncode
+                    if Path(__file__).is_file() else "Plugin updated. Restart Codex to reload CoAnyModel.")}
+        else:
+            result=json.loads(raw)
+            if not isinstance(result,dict) or not ("error" in result or "text" in result):
+                raise ValueError
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.communicate()
@@ -264,7 +270,15 @@ def collect(job, proc, request):
         finish(job)
 
 
-def start(args, prior=None):
+def worker_script():
+    script=Path(__file__).absolute()
+    check(script.is_file(),"Plugin updated. Restart Codex to reload CoAnyModel before sending.")
+    return str(script)
+
+
+def start(args, prior=None, session=""):
+    script=worker_script()
+    session=session or (prior or {}).get("_session","")
     models, routes, policy = config()
     task = args.get("task")
     check(isinstance(task,str) and task.strip(), "Task is empty")
@@ -304,8 +318,8 @@ def start(args, prior=None):
     slot = rt.claim_slot(alias, policy["parallel"], m.get("max_parallel",32))
     row = None
     try:
-        row = rt.reserve(alias,step["stage"],sum(len(x["content"]) for x in messages),policy["daily_limit"])
-        proc = subprocess.Popen([sys.executable,"-I","-B",str(Path(__file__).resolve()),"--infer"],
+        row = rt.reserve(alias,step["stage"],sum(len(x["content"]) for x in messages),policy["daily_limit"],session)
+        proc = subprocess.Popen([sys.executable,"-I","-B",script,"--infer"],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                             env=platform.child_env(),
                             creationflags=subprocess.CREATE_NO_WINDOW if platform.WINDOWS else 0)
@@ -313,10 +327,10 @@ def start(args, prior=None):
         slot.close()
         if row is None:
             raise
-        rt.finish(row,{"status":"failed"})
+        rt.finish(row,{"status":"failed","error":"Could not start"})
         raise Problem("Could not start the model request")
     job = dict(id=ident, role=role, alias=alias, requested_model=m["model"], status="running",
-               _compact=compact,_sources=sources if compact else [],_slot=slot,_row=row,_step=step,stage=step["stage"],recipient=decision["recipient"],
+               _session=session,_compact=compact,_sources=sources if compact else [],_slot=slot,_row=row,_step=step,stage=step["stage"],recipient=decision["recipient"],
                access=step["access"],
                turn=(prior["turn"]+1 if prior else 1), _settings=m, _proc=proc)
     JOBS[ident] = job
@@ -380,7 +394,7 @@ def lookup(ident):
     return JOBS[ident]
 
 
-def call(name,a):
+def call(name,a,session=""):
     check(name in SPECS and isinstance(a,dict),"Unknown tool or bad arguments")
     _, props, required = SPECS[name]
     check(set(required)<=set(a)<=set(props),"Unexpected or missing parameter")
@@ -402,9 +416,9 @@ def call(name,a):
         return inventory()
     with LOCK:
         if name=="worker_spawn":
-            return start(a)
+            return start(a,session=session)
         if name=="worker_analyze":
-            job = lookup(start(a)["id"])
+            job = lookup(start(a,session=session)["id"])
             LOCK.wait_for(lambda:job["status"] not in ACTIVE,timeout=185)
             # Return short reports in one tool response. Longer answers retain normal paging.
             return public(job,limit=3200 if job.get("_compact") else 1600)
@@ -423,7 +437,7 @@ def call(name,a):
             return [public(j,offset,limit) for j in targets]
         job = lookup(a["id"])
         if name=="worker_followup":
-            return start(a,job)
+            return start(a,job,session)
         if name=="worker_cancel":
             if job["status"]=="running":
                 job["status"]="cancelling"
@@ -446,7 +460,9 @@ def invoke(i,params):
         if params.get("name") in panel.INDEX:
             reply(i,panel.call(params["name"],params.get("arguments",{})))
             return
-        data = call(params["name"],params.get("arguments",{}))
+        meta=params.get("_meta")
+        session=rt.session_id(meta.get("threadId")) if isinstance(meta,dict) else ""
+        data = call(params["name"],params.get("arguments",{}),session)
         content, failed = json.dumps(data,ensure_ascii=False), False
     except Problem as exc:
         content, failed = str(exc), True
@@ -476,7 +492,7 @@ def serve():
             elif method=="resources/list":
                 reply(i,{"resources":[panel.RESOURCE]})
             elif method=="resources/read":
-                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v035.html","ui://coanymodel/console-v034b.html","ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
+                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v036.html","ui://coanymodel/console-v035.html","ui://coanymodel/console-v034b.html","ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
                     reply(i,{"contents":[{**panel.resource(),"uri":params["uri"]}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})

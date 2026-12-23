@@ -64,7 +64,8 @@ def stage(event):
     io.private_directory(folder())
     drafts()
     key=secrets.token_hex(16)
-    doc=dict(created=time.time(),ref=quota.checkpoint_id(event) or "",text=text)
+    doc=dict(created=time.time(),ref=quota.checkpoint_id(event) or "",text=text,
+             session=rt.session_id(event.get("session_id") or event.get("thread_id")))
     raw=json.dumps(doc,ensure_ascii=False)
     if len(raw.encode())>524280:
         return None
@@ -94,7 +95,7 @@ def context(key):
                 plan="\n".join(record[k] for k in ("goal","plan","acceptance","progress"))
         except (rt.Problem,OSError,KeyError,ValueError):
             pass
-    return {"text":doc["text"],"plan":plan,"ref":doc["ref"]}
+    return {"text":doc["text"],"plan":plan,"ref":doc["ref"],"session":doc.get("session","")}
 
 
 def dispatch(args):
@@ -115,7 +116,10 @@ def dispatch(args):
     for i,row in enumerate(rows):
         rt.check(isinstance(row,str) and row.strip(),"Empty message")
         history.append(dict(role="assistant" if i%2 else "user",content=row))
-    result=resume_external.request(alias,target,history,details=True)
+    chat=args.get("chat",secrets.token_hex(16))
+    rt.check(isinstance(chat,str) and re.fullmatch("[a-f0-9]{32}",chat),"Invalid chat ID")
+    origin=rt.session_id(args.get("origin"))
+    result=resume_external.request(alias,target,history,details=True,session=origin or chat,source="panel")
     return dict(text=result["text"],usage=result.get("usage",{}),model=result.get("reported_model") or model["model"])
 
 

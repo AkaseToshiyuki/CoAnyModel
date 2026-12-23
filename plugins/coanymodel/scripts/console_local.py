@@ -39,7 +39,7 @@ def snapshot():
     for m in data["models"]:
         m["base_url"]=models[m["alias"]]["base_url"]
         m["destination"]=protection.destination(m["alias"],models[m["alias"]])
-    data.update(language=language(),quota=protection.state(policy,refresh=bool(models)),drafts=protection.drafts(),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),week=rt.usage(7),
+    data.update(language=language(),quota=protection.state(policy,refresh=bool(models)),drafts=protection.drafts(),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),recent=rt.recent(),
                 revision=revision(),inbox=str(rt.ROOT/"inbox"))
     return data
 

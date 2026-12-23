@@ -360,6 +360,10 @@ class Integration(unittest.TestCase):
         self.assertNotIn('id="key"',resource["text"])
         self.assertNotIn(SECRET,json.dumps(out))
         self.assertEqual(len(out["structuredContent"]["models"]),3)
+        rows=out["structuredContent"]["recent"]
+        if rows and CODEX:
+            self.assertTrue(all(r["session"]==self.tid for r in rows))
+        self.assertTrue(all(r["source"]=="codex" for r in rows))
 
 
     def test_13_sidebar_fallback(self):
@@ -565,7 +569,7 @@ class Integration(unittest.TestCase):
             return self.rpc("tools/call",dict(name=name,arguments=args))
         d=call("dashboard")["structuredContent"]
         m=next(x for x in d["models"] if x["alias"]=="a")
-        params=dict(alias="a",revision=d["revision"],destination=m["destination"],messages=["hello","first","second"])
+        params=dict(chat="a"*32,alias="a",revision=d["revision"],destination=m["destination"],messages=["hello","first","second"])
         n=len(self.http.received)
         for change in [dict(alias="b"),dict(revision="obsolete"),dict(messages=["invalid","even"])]:
             self.assertTrue(call("coanymodel_direct",**dict(params,**change))["isError"])
@@ -573,6 +577,9 @@ class Integration(unittest.TestCase):
         result=call("coanymodel_direct",**params)
         self.assertFalse(result.get("isError"),result)
         self.assertEqual(result["structuredContent"]["text"],"mock-a second")
+        row=call("dashboard")["structuredContent"]["recent"][0]
+        self.assertEqual((row["session"],row["source"]),("a"*32,"panel"))
+        self.assertNotIn("a"*32,json.dumps(self.http.received[-1]))
         self.assertEqual(len(self.http.received),n+1)
         self.assertEqual([r["role"] for r in self.http.received[-1]["messages"]],["system","user","assistant","user"])
         self.assertNotIn(SECRET,json.dumps(result))

@@ -129,7 +129,8 @@ def prepare(event,state):
     io.private_directory(directory())
     path=path_for(ref)
     if not path.exists():
-        io.save(path,json.dumps(dict(project=event["cwd"],windows=state["windows"],ready=False)))
+        io.save(path,json.dumps(dict(project=event["cwd"],windows=state["windows"],ready=False,
+            session=rt.session_id(event.get("session_id") or event.get("thread_id")))))
     else:
         doc=read(path)
         # A later quota window can need another handoff in the same thread.

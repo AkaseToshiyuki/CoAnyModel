@@ -50,6 +50,23 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 #dialogue article{padding:16px 0;border-bottom:1px solid var(--line)}
 #dialogue article div{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
 #chatStatus{overflow-wrap:anywhere;flex:1}#quotaView>div{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
+#records small{display:block;line-height:1.45}
+#records td:first-child{width:32%}
+#records td:nth-child(2){width:25%}
+#records td:nth-last-child(-n+2),#usage th:nth-last-child(-n+2){text-align:right}
+#records td,#records th{font-variant-numeric:tabular-nums}
+#records .completed{color:var(--green)}#records .failed{color:#ffb897}
+#records summary{cursor:pointer;overflow-wrap:anywhere}
+#records details small{user-select:all}
+@media(max-width:640px){
+  #usage table{table-layout:auto}
+  #usage thead{display:none}
+  #records tr{display:grid;grid-template-columns:1fr auto auto;gap:6px 10px;padding:12px 0;border-bottom:1px solid var(--line)}
+  #records tr td:nth-child(n){display:block;width:auto;padding:0;border:none}
+  #records td:first-child{grid-column:1/3}
+  #records td:nth-child(2){text-align:right}
+  #records td:nth-child(4)::after{content:' Tokens';color:var(--muted)}
+}
 </style>
 <header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.6</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
@@ -83,7 +100,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 <div id="dialogue" aria-live="polite"></div>
 <textarea class="space" id="compose" rows="5" placeholder="输入任务，按 Ctrl / ⌘ + Enter 发送"></textarea>
 <div class="row space"><small id="chatStatus" role="status"></small><button class="primary" id="directSend">发送给外部模型</button></div></div></section>
-<section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2></div><div class="stats" id="stats"></div><div class="box"><h2>近 7 日</h2><table><thead><tr><th>模型</th><th>阶段</th><th>成功 / 调用</th><th>已报告 Token</th><th>平均耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
+<section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2></div><div class="stats" id="stats"></div><div class="box"><h2>最近 100 次调用</h2><p id="emptyCalls" hidden>暂无调用记录</p><table id="logTable"><thead><tr><th>会话与时间</th><th>模型与阶段</th><th>状态</th><th>Token</th><th>耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
 <div id="notice" role="status" hidden></div></main>
 <!-- local -->
 <dialog id="modal">
@@ -150,7 +167,30 @@ return {policy,routes,tuning}}
 async function preview(){let i=++seq;try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason}catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
 /* protection */
 /* autosync */
-function activity(d){$('stats').replaceChildren();$('records').replaceChildren();for(let [label,v] of [['今日调用',d.policy.daily_limit==null?d.today.calls:d.today.calls+' / '+d.policy.daily_limit],['今日完成',d.today.completed],['已报告 Token',d.today.reported_tokens],['未报告用量',d.today.without_usage]]){let x=el('div');x.className='box';let n=el('div',v);n.className='number';x.append(el('small',label),n);$('stats').append(x)}for(let r of d.week.breakdown)row('records',[r.alias,d.stages[r.stage]?.[0]||r.stage,r.completed+' / '+r.calls,r.reported_tokens,r.avg_ms===null?'—':(r.avg_ms/1000).toFixed(1)+' s'])}
+function activity(d){$('stats').replaceChildren();$('records').replaceChildren();for(let [label,v] of [['今日调用',d.policy.daily_limit==null?d.today.calls:d.today.calls+' / '+d.policy.daily_limit],['今日完成',d.today.completed],['已报告 Token',d.today.reported_tokens],['未报告用量',d.today.without_usage]]){let x=el('div');x.className='box';let n=el('div',v);n.className='number';x.append(el('small',label),n);$('stats').append(x)}
+  const list=d.recent||[];
+  $('emptyCalls').hidden=!!list.length;
+  $('logTable').hidden=!list.length;
+  for(const r of list){
+    const session=el('div'),model=el('div',r.alias);
+    if(r.session){
+      const label={codex:'Codex',panel:'保护对话',terminal:'接续终端'}[r.source]||'Codex';
+      const detail=el('details'),summary=el('summary');
+      summary.append(el('span',r.title||label),' · '+r.session.slice(-8));
+      if(r.title)summary.append(el('small',label));
+      detail.append(summary,el('small',r.session));
+      session.append(detail);
+    }else session.append(el('span','未记录会话'));
+    session.append(el('small',new Date(r.started*1000).toLocaleString('sv-SE')));
+    model.append(el('small',d.stages[r.stage]?.[0]||r.stage));
+    const state=el('div'),badge=el('span',({completed:'已完成',failed:'失败',started:'进行中',cancelled:'已取消'})[r.status]||r.status);
+    badge.className=r.status;state.append(badge);
+    if(r.error)state.append(el('small',({network:'网络连接失败',timeout:'请求超时',empty:'无正文',launch:'启动失败',
+      exit:'进程退出',reload:'请重启 Codex',invalid:'响应异常'})[r.error]||r.error));
+    const duration=r.elapsed_ms;
+    row('records',[session,model,state,r.tokens??'—',duration==null?'—':duration<1000?duration+' ms':(duration/1000).toFixed(1)+' s']);
+  }
+}
 function quotaView(d){
  const rows=d.quota?.windows||[],box=$('quotaView');
  box.replaceChildren();

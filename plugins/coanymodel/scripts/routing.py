@@ -1,5 +1,7 @@
 """Offline routing and a cross-process daily limit. No prompt or result is logged."""
 import datetime
+import json
+import re
 import platform_io as platform
 import os
 from pathlib import Path
@@ -145,55 +147,162 @@ def claim_slot(alias, total, per_model):
             raise
 
 
-def reserve(alias,stage,chars,limit):
-    platform.private_directory(ROOT)
+def session_id(value):
+    return value if isinstance(value,str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,80}",value) else ""
+
+
+def _prepare(db):
+    # Keep the original nine columns usable by already-running clients.
+    db.execute("""CREATE TABLE IF NOT EXISTS calls(
+        day TEXT, alias TEXT, stage TEXT, started REAL, chars INTEGER,
+        status TEXT, elapsed_ms INTEGER, tokens INTEGER, answer_chars INTEGER)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS details(
+        id INTEGER PRIMARY KEY, session TEXT, source TEXT, error TEXT)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS totals(
+        day TEXT, alias TEXT, stage TEXT, n INTEGER, completed INTEGER, tokens INTEGER,
+        reported INTEGER, sent INTEGER, received INTEGER, elapsed INTEGER, finished INTEGER,
+        PRIMARY KEY(day, alias, stage))""")
+    _trim(db)
+
+
+def _trim(db):
+    # Retain only anonymous counters for evicted calls. This also migrates old databases.
+    cutoff=db.execute("SELECT rowid FROM calls ORDER BY rowid DESC LIMIT 1 OFFSET 99").fetchone()
+    if not cutoff:
+        return
+    db.execute("""INSERT INTO totals
+        SELECT day,alias,stage,count(*),sum(status='completed'),coalesce(sum(tokens),0),
+               count(tokens),sum(chars),coalesce(sum(answer_chars),0),coalesce(sum(elapsed_ms),0),
+               count(elapsed_ms) FROM calls WHERE rowid<? GROUP BY day,alias,stage
+        ON CONFLICT(day,alias,stage) DO UPDATE SET
+            n=n+excluded.n,completed=completed+excluded.completed,tokens=tokens+excluded.tokens,
+            reported=reported+excluded.reported,sent=sent+excluded.sent,received=received+excluded.received,
+            elapsed=elapsed+excluded.elapsed,finished=finished+excluded.finished""",cutoff)
+    db.execute("DELETE FROM details WHERE id<?",cutoff)
+    db.execute("DELETE FROM calls WHERE rowid<?",cutoff)
+    db.execute("DELETE FROM totals WHERE day < date(?, '-29 day')",(today(),))
+
+
+def _connect():
     check(not platform.linked(DB),"Invalid activity file")
-    with closing(sqlite3.connect(str(DB),timeout=4)) as db:
+    db=sqlite3.connect(str(DB),timeout=4)
+    try:
         if not platform.WINDOWS:
             os.chmod(DB,0o600)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='totals'").fetchone():
+            db.execute("BEGIN IMMEDIATE")
+            _prepare(db)
+            db.commit()
+        return db
+    except Exception:
+        db.close()
+        raise
+
+
+def reserve(alias,stage,chars,limit,session="",source="codex"):
+    platform.private_directory(ROOT)
+    with closing(_connect()) as db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS calls(
-            day TEXT, alias TEXT, stage TEXT, started REAL, chars INTEGER,
-            status TEXT, elapsed_ms INTEGER, tokens INTEGER, answer_chars INTEGER)""")
-        day = today()
+        day=today()
         if limit is not None:
-            n = db.execute("SELECT count(*) FROM calls WHERE day=?",(day,)).fetchone()[0]
+            n=db.execute("""SELECT (SELECT count(*) FROM calls WHERE day=?)
+                + coalesce((SELECT sum(n) FROM totals WHERE day=?),0)""",(day,day)).fetchone()[0]
             check(n<limit,"Daily external call limit reached")
-        db.execute("DELETE FROM calls WHERE day < date(?, '-30 day')",(day,))
-        cur = db.execute("INSERT INTO calls VALUES(?,?,?,?,?,'started',NULL,NULL,NULL)",
-                         (day,alias,stage,time.time(),chars))
+        started=time.time()
+        cur=db.execute("INSERT INTO calls VALUES(?,?,?,?,?,'started',NULL,NULL,NULL)",
+                       (day,alias,stage,started,chars))
+        db.execute("INSERT INTO details VALUES(?,?,?,NULL)",(cur.lastrowid,session_id(session),source))
+        _trim(db)
         db.commit()
-        return cur.lastrowid
+        return cur.lastrowid,day,alias,stage,started
+
+
+def error_code(message):
+    # Never persist free-form provider messages, stderr or credentials.
+    if re.match(r"API HTTP [1-5][0-9]{2}\b",message):
+        return message[4:12]
+    for prefix,label in (("API timeout","timeout"),("Time limit","timeout"),
+                         ("Cannot reach","network"),("Worker exited","exit"),
+                         ("No final text","empty"),("Could not start","launch"),
+                         ("Plugin updated","reload")):
+        if message.startswith(prefix):
+            return label
+    return "invalid"
 
 
 def finish(row,job):
-    u = job.get("usage",{})
-    tokens = u.get("total_tokens")
+    ident,day,alias,stage,started=row
+    u=job.get("usage",{})
+    tokens=u.get("total_tokens")
     if tokens is None and "prompt_tokens" in u and "completion_tokens" in u:
-        tokens = u["prompt_tokens"]+u["completion_tokens"]
+        tokens=u["prompt_tokens"]+u["completion_tokens"]
     if type(tokens) is not int or not 0<=tokens<10**12:
-        tokens = None
-    with closing(sqlite3.connect(str(DB),timeout=4)) as db:
-        db.execute("UPDATE calls SET status=?, elapsed_ms=round((?-started)*1000),tokens=?,answer_chars=? WHERE rowid=?",
-                   (job["status"],time.time(),tokens,len(job.get("text","")),row))
+        tokens=None
+    elapsed=round((time.time()-started)*1000)
+    size=len(job.get("text",""))
+    with closing(_connect()) as db:
+        cur=db.execute("UPDATE calls SET status=?, elapsed_ms=?,tokens=?,answer_chars=? WHERE rowid=?",
+                       (job["status"],elapsed,tokens,size,ident))
+        if not cur.rowcount:
+            # A long-running call may finish after 100 newer requests.
+            db.execute("""UPDATE totals SET completed=completed+?,tokens=tokens+?,reported=reported+?,
+                       received=received+?,elapsed=elapsed+?,finished=finished+1
+                       WHERE day=? AND alias=? AND stage=?""",
+                       (job["status"]=="completed",tokens or 0,tokens is not None,size,elapsed,day,alias,stage))
+        elif job["status"]=="failed":
+            db.execute("UPDATE details SET error=? WHERE id=?",(error_code(job.get("error","")),ident))
         db.commit()
+
+
+def recent():
+    if not DB.exists():
+        return []
+    with closing(_connect()) as db:
+        db.row_factory=sqlite3.Row
+        rows=[dict(r) for r in db.execute("""SELECT started,alias,stage,status,elapsed_ms,tokens,
+            session,source,error FROM calls LEFT JOIN details ON calls.rowid=details.id
+            ORDER BY calls.rowid DESC LIMIT 100""")]
+    # Resolve local titles only for sessions in this list. Never open conversation transcripts.
+    ids={r["session"] for r in rows if r["session"]}
+    if ids:
+        index=Path(os.environ.get("CODEX_HOME") or Path.home()/".codex")/"session_index.jsonl"
+        titles={}
+        try:
+            with index.open(encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        item=json.loads(line)
+                        if item["id"] in ids and isinstance(item.get("thread_name"),str):
+                            titles[item["id"]]=item["thread_name"][:96]
+                    except (ValueError,KeyError,TypeError):
+                        continue
+        except (OSError,UnicodeError):
+            pass
+        for r in rows:
+            if r["session"] in titles:
+                r["title"]=titles[r["session"]]
+    return rows
 
 
 def usage(days=1):
     check(type(days) is int and 1<=days<=30,"Use 1 to 30 days")
-    out = dict(days=days, calls=0, completed=0, reported_tokens=0, without_usage=0, breakdown=[])
+    out=dict(days=days,calls=0,completed=0,reported_tokens=0,without_usage=0,breakdown=[])
     if not DB.exists():
         return out
-    check(not platform.linked(DB),"Invalid activity file")
-    with closing(sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True,timeout=4)) as db:
-        db.row_factory = sqlite3.Row
-        sql = """SELECT alias,stage,count(*) calls, sum(status='completed') completed,
-                 coalesce(sum(tokens),0) reported_tokens, sum(tokens is null) without_usage,
-                 sum(chars) sent_chars, sum(answer_chars) answer_chars,
-                 round(avg(elapsed_ms)) avg_ms FROM calls WHERE day>=? GROUP BY alias,stage"""
-        start = (datetime.date.today()-datetime.timedelta(days=days-1)).isoformat()
-        for r in db.execute(sql,(start,)):
+    with closing(_connect()) as db:
+        db.row_factory=sqlite3.Row
+        sql="""WITH combined AS (
+            SELECT * FROM totals WHERE day>=?
+            UNION ALL
+            SELECT day,alias,stage,1,status='completed',coalesce(tokens,0),tokens IS NOT NULL,
+                   chars,coalesce(answer_chars,0),coalesce(elapsed_ms,0),elapsed_ms IS NOT NULL
+            FROM calls WHERE day>=?)
+            SELECT alias,stage,sum(n) calls,sum(completed) completed,sum(tokens) reported_tokens,
+                   sum(n-reported) without_usage,sum(sent) sent_chars,sum(received) answer_chars,
+                   round(1.0*sum(elapsed)/sum(finished)) avg_ms FROM combined GROUP BY alias,stage"""
+        start=(datetime.date.today()-datetime.timedelta(days=days-1)).isoformat()
+        for r in db.execute(sql,(start,start)):
             out["breakdown"].append(dict(r))
             for k in ("calls","completed","reported_tokens","without_usage"):
-                out[k] += r[k]
+                out[k]+=r[k]
     return out

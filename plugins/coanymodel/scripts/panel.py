@@ -12,7 +12,7 @@ import open_panel
 import protection
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v036.html"
+URI="ui://coanymodel/console-v036b.html"
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}
@@ -76,6 +76,8 @@ TOOLS.extend([
 ])
 TOOLS[-1]["annotations"]["openWorldHint"]=True
 INDEX={t["name"]:t for t in TOOLS}
+INDEX["coanymodel_direct"]["inputSchema"]["properties"]["origin"]={"type":"string","pattern":"^[a-zA-Z0-9_-]{0,80}$"}
+INDEX["coanymodel_direct"]["inputSchema"]["properties"]["chat"]={"type":"string","pattern":"^[a-f0-9]{32}$"}
 for name in ("coanymodel_save","coanymodel_preview"):
     INDEX[name]["inputSchema"]["properties"]={**INDEX[name]["inputSchema"]["properties"],
                                               "tuning":{"type":"object"}}

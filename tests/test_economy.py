@@ -36,6 +36,55 @@ class EconomyTests(unittest.TestCase):
         self.event={"cwd":str(self.home),"session_id":"fixture","prompt":"PRIVATE_INPUT_DO_NOT_STORE"}
         self.env=dict(os.environ,HOME=str(self.home),USERPROFILE=str(self.home),CODEX_HOME=str(self.home/".codex"))
 
+    def test_recent_calls_cap_and_late_finish(self):
+        first=rt.reserve("a","review",100,None,"first")
+        for n in range(101):
+            row=rt.reserve("a","review",10,102,"thread-"+str(n))
+            rt.finish(row,dict(status="completed",usage={"total_tokens":5},text="ok"))
+        rt.finish(first,dict(status="completed",usage={"total_tokens":13}))
+        self.assertEqual([r["session"] for r in rt.recent()],["thread-"+str(i) for i in range(100,0,-1)])
+        self.assertEqual(rt.usage()["calls"],102)
+        self.assertEqual(rt.usage()["completed"],102)
+        self.assertEqual(rt.usage()["reported_tokens"],518)
+        self.assertEqual(rt.usage()["without_usage"],0)
+        with self.assertRaises(rt.Problem):
+            rt.reserve("a","review",10,102)
+        db=rt.sqlite3.connect(str(rt.DB))
+        try:
+            for table in ("calls","details"):
+                self.assertEqual(db.execute("SELECT count(*) FROM "+table).fetchone()[0],100)
+        finally:
+            db.close()
+
+    def test_history_migration_and_title(self):
+        db=rt.sqlite3.connect(str(rt.DB))
+        try:
+            db.execute("CREATE TABLE calls(day, alias, stage, started, chars, status, elapsed_ms, tokens, answer_chars)")
+            db.executemany("INSERT INTO calls VALUES(?, 'a','logs',?,1,'completed',15,7,5)",
+                           [(rt.today(),i) for i in range(120)])
+            db.commit()
+        finally:
+            db.close()
+        self.assertEqual(len(rt.recent()),100)
+        self.assertIsNone(rt.recent()[0]["session"])
+        self.assertEqual(rt.usage()["reported_tokens"],840)
+        row=rt.reserve("a","logs",12,None,"fixture")
+        rt.finish(row,dict(status="failed",error="API HTTP 429. SECRET"))
+        (self.home/"session_index.jsonl").write_text('{"id":"fixture","thread_name":"Test title"}\n',encoding="utf-8")
+        with patch.dict(os.environ,CODEX_HOME=str(self.home)):
+            latest=rt.recent()[0]
+        self.assertEqual(latest["title"],"Test title")
+        self.assertEqual(latest["error"],"HTTP 429")
+        self.assertEqual(rt.usage()["calls"],121)
+        self.assertNotIn(b"SECRET",rt.DB.read_bytes())
+        self.assertNotIn(b"Test title",rt.DB.read_bytes())
+
+    def test_missing_script(self):
+        with patch.object(server,"__file__",str(self.home/"removed"/"server.py")):
+            with self.assertRaisesRegex(rt.Problem,"Restart Codex"):
+                server.start({})
+        self.assertFalse(rt.DB.exists())
+
     def test_both_windows(self):
         for minutes,expected in [(300,"5h"),(10080,"7d")]:
             window=dict(windowDurationMins=minutes,usedPercent=90,resetsAt=self.now+600)

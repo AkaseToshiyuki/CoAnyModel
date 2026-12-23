@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import secrets
 from pathlib import Path
 import subprocess
 import sys
@@ -42,7 +43,8 @@ def choose(paths,label):
     return paths[int(n)-1]
 
 
-def request(alias,target,history,details=False):
+def request(alias,target,history,details=False,session="",source="terminal"):
+    script=server.worker_script()
     models,_,policy=server.config()
     m=models.get(alias)
     check(m and rt.target(alias,m)==target,"Model changed. Reopen the launcher.")
@@ -50,13 +52,14 @@ def request(alias,target,history,details=False):
     check(size<=server.LIMIT,"Context full. Use /clear to keep only the checkpoint.")
     token=server.key(m)
     with rt.claim_slot(alias,policy["parallel"],m.get("max_parallel",32)):
-        row=rt.reserve(alias,"analysis",size,policy["daily_limit"])
+        row=rt.reserve(alias,"analysis",size,policy["daily_limit"],session,source)
         job={"status":"failed"}
         try:
             raw=json.dumps(dict(token=token,settings=m,messages=history)).encode()
-            proc=subprocess.run([sys.executable,"-I","-B",str(Path(server.__file__).resolve()),"--infer"],
+            proc=subprocess.run([sys.executable,"-I","-B",script,"--infer"],
                 input=raw,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                 timeout=m.get("timeout",180),env=io.child_env())
+            check(not proc.returncode,"Worker exited with code "+str(proc.returncode))
             result=json.loads(proc.stdout)
             check("error" not in result and result.get("text"),result.get("error","Incomplete response"))
             job.update(result,status="completed")
@@ -66,6 +69,12 @@ def request(alias,target,history,details=False):
             if result.get("reported_model") not in (None,m["model"]):
                 display("Reported model: "+result["reported_model"])
             return result["text"]
+        except subprocess.TimeoutExpired:
+            job["error"]="API timeout"
+            raise
+        except Problem as exc:
+            job["error"]=str(exc)
+            raise
         finally:
             rt.finish(row,job)
 
@@ -144,6 +153,8 @@ def main():
     base=[dict(role="system",content=INSTRUCTIONS)]
     if plan:
         base.append(dict(role="user",content=plan))
+    origin=rt.session_id(doc.get("session")) if not args.project else ""
+    session=origin or secrets.token_hex(16)
     history=base.copy()
     # The external session can work without the Codex CLI or a current account signal.
     resets=[r["reset"] for r in doc.get("windows",[]) if r.get("reset")] if not args.project else []
@@ -160,6 +171,7 @@ def main():
         if msg=="/quit":
             return
         if msg=="/clear":
+            session=origin or secrets.token_hex(16)
             history=base.copy()
             continue
         if msg=="/status":
@@ -171,7 +183,7 @@ def main():
         try:
             while msg:
                 history.append(dict(role="user",content=msg))
-                result=request(alias,target,history)
+                result=request(alias,target,history,session=session)
                 history.append(dict(role="assistant",content=result))
                 display(result)
                 output=action(result,project)

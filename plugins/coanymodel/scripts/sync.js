@@ -90,8 +90,8 @@ async function syncView(){
     if(fresh.revision!==data.revision){
       render(fresh);syncStatus('已同步');
       window.dispatchEvent(new Event('models-synced'));
-    }else if(JSON.stringify(fresh.today)!==JSON.stringify(data.today)||JSON.stringify(fresh.week)!==JSON.stringify(data.week)){
-      data.today=fresh.today;data.week=fresh.week;activity(fresh);preview();
+    }else if(JSON.stringify(fresh.today)!==JSON.stringify(data.today)||JSON.stringify(fresh.recent)!==JSON.stringify(data.recent)){
+      data.today=fresh.today;data.recent=fresh.recent;activity(fresh);preview();
     }
   }catch(e){syncStatus('同步失败',true)}
   finally{reading=false}
