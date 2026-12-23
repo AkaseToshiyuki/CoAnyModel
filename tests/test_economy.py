@@ -73,9 +73,9 @@ class EconomyTests(unittest.TestCase):
         with patch.object(quota,"open_terminal",return_value=True,create=True) as launch:
             result=server.call("worker_handoff",fields)
             self.assertTrue(result["saved"])
-            self.assertTrue(result["terminal_requested"])
+            self.assertFalse(result["terminal_requested"])
             server.call("worker_handoff",fields)
-            launch.assert_called_once_with(ref)
+            launch.assert_not_called()
             self.assertEqual(quota.read(path)["acceptance"],"tests pass")
             self.assertEqual(run("--after"),{})
             with self.assertRaises(rt.Problem):
@@ -152,6 +152,61 @@ class EconomyTests(unittest.TestCase):
                     resume.request("sample",rt.target("sample",self.doc["models"]["sample"]),[])
             finally:
                 httpd.shutdown()
+
+
+    def test_remaining_thresholds(self):
+        import protection
+        p=server.config()[2]
+        def simulate(policy,**used):
+            rows=[dict(window=k,used=v,reset=self.now+1800) for k,v in used.items()]
+            quota.io.save(rt.ROOT/".quota.json",json.dumps(dict(at=self.now,windows=rows)))
+            return protection.state(policy,refresh=False)
+        self.assertEqual(simulate(p,**{"5h":95,"7d":97})["triggered"],["5h"])
+        self.assertEqual(simulate(p,**{"5h":94,"7d":98})["triggered"],["7d"])
+        self.assertEqual(simulate(p,**{"5h":95,"7d":98})["triggered"],["5h","7d"])
+        self.assertFalse(simulate(p,**{"5h":94.99,"7d":97.99})["active"])
+        self.assertFalse(simulate(p)["active"])
+        self.assertFalse(simulate(dict(p,protection=0),**{"7d":100})["active"])
+        self.assertTrue(simulate(dict(p,protect5=21,warn_at=0),**{"5h":79})["active"])
+        self.assertTrue(simulate(dict(p,protect7=10),**{"7d":90})["active"])
+        self.assertFalse(simulate(dict(p,protect7=0),**{"7d":99})["active"])
+        self.assertFalse(simulate(p,**{"7d":1})["active"])
+        for bad in (-1,101,None,False,0.8):
+            with self.assertRaises(rt.Problem):
+                rt.policy({"protect5":bad},{})
+
+    def test_window_expiry_and_partial_refresh(self):
+        import protection
+        p=server.config()[2]
+        rows=[dict(window="5h",used=99,reset=self.now-1),dict(window="7d",used=99,reset=self.now+600)]
+        quota.io.save(rt.ROOT/".quota.json",json.dumps(dict(at=self.now-60,windows=rows)))
+        with patch.object(quota,"probe",side_effect=OSError):
+            self.assertEqual(protection.state(p)["triggered"],["7d"])
+        with patch.object(quota,"probe",return_value={"rateLimits":{"primary":{
+                "windowDurationMins":10080,"usedPercent":0,"resetsAt":self.now+86400}}}):
+            self.assertFalse(protection.state(p)["active"])
+
+    def test_guarded_prompt(self):
+        import protection
+        self.doc["policy"].update(auto_open=0,warn_at=0)
+        quota.io.save(server.CONFIG,json.dumps(self.doc))
+        quota.io.save(rt.ROOT/".quota.json",json.dumps({"at":self.now,"windows":[
+            dict(window="7d",used=98,reset=self.now+600)]}))
+        raw=subprocess.check_output([sys.executable,"-I","-B",str(SCRIPTS/"hook.py")],
+              input=json.dumps(self.event).encode(),env=self.env,timeout=6)
+        self.assertEqual(json.loads(raw)["decision"],"block")
+        self.assertNotIn(self.event["prompt"].encode(),raw)
+        self.assertEqual(rt.usage()["calls"],0)
+        [draft]=protection.drafts()
+        self.assertEqual(protection.context(draft["key"])["text"],self.event["prompt"])
+        path=protection.path_for(draft["key"])
+        if os.name!="nt":
+            self.assertEqual(path.stat().st_mode&0o777,0o600)
+        os.utime(path,(self.now-601,self.now-601))
+        self.assertFalse(protection.drafts())
+        self.assertFalse(path.exists())
+        with self.assertRaises(rt.Problem):
+            protection.context("../foo")
 
 
 if __name__=="__main__":

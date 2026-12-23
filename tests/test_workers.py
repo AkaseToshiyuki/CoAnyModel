@@ -129,12 +129,12 @@ class Integration(unittest.TestCase):
             d = cls.rpc("mcpServerStatus/list",{"threadId":cls.tid})
             target = next(x for x in d["data"] if x["name"]=="coanymodel")
             assert target["pluginId"]=="coanymodel@coanymodel-local", target
-            assert len(target["tools"])==15, target.get("toolsError")
+            assert len(target["tools"])==17, target.get("toolsError")
             cls.entry=target["tools"]["dashboard"]
 
         else:
             entries=cls.rpc("tools/list",{})["tools"]
-            assert len(entries)==15
+            assert len(entries)==17
             cls.entry=next(t for t in entries if t["name"]=="dashboard")
         assert Path(cls.tool("models")["config"]).resolve() == cls.path.resolve(), "Expected isolated HOME"
 
@@ -557,6 +557,26 @@ class Integration(unittest.TestCase):
             self.assertEqual(self.tool("models")["policy"]["quick"],1)
         finally:
             self.path.write_text(orig)
+
+    def test_22_direct_panel(self):
+        def call(name,**args):
+            if CODEX:
+                return self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool=name,arguments=args))
+            return self.rpc("tools/call",dict(name=name,arguments=args))
+        d=call("dashboard")["structuredContent"]
+        m=next(x for x in d["models"] if x["alias"]=="a")
+        params=dict(alias="a",revision=d["revision"],destination=m["destination"],messages=["hello","first","second"])
+        n=len(self.http.received)
+        for change in [dict(alias="b"),dict(revision="obsolete"),dict(messages=["invalid","even"])]:
+            self.assertTrue(call("coanymodel_direct",**dict(params,**change))["isError"])
+        self.assertEqual(len(self.http.received),n)
+        result=call("coanymodel_direct",**params)
+        self.assertFalse(result.get("isError"),result)
+        self.assertEqual(result["structuredContent"]["text"],"mock-a second")
+        self.assertEqual(len(self.http.received),n+1)
+        self.assertEqual([r["role"] for r in self.http.received[-1]["messages"]],["system","user","assistant","user"])
+        self.assertNotIn(SECRET,json.dumps(result))
+
 
 if __name__=="__main__":
     if hasattr(signal,"alarm"):signal.alarm(100)

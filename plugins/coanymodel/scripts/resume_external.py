@@ -42,7 +42,7 @@ def choose(paths,label):
     return paths[int(n)-1]
 
 
-def request(alias,target,history):
+def request(alias,target,history,details=False):
     models,_,policy=server.config()
     m=models.get(alias)
     check(m and rt.target(alias,m)==target,"Model changed. Reopen the launcher.")
@@ -61,6 +61,8 @@ def request(alias,target,history):
             check("error" not in result and result.get("text"),result.get("error","Incomplete response"))
             job.update(result,status="completed")
             check(not result.get("truncated"),"Output truncated. No action performed.")
+            if details:
+                return result
             if result.get("reported_model") not in (None,m["model"]):
                 display("Reported model: "+result["reported_model"])
             return result["text"]

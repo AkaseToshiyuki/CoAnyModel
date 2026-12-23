@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.5
+# CoAnyModel 0.3.6
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -16,7 +16,7 @@ Install the Codex CLI and Python 3.9+ and use a Codex client with local plugin s
 | Linux | `sh install.sh` | `sh console.sh` |
 | macOS | `bash Install.command` | `bash Console.command` |
 
-Keep the macOS folder in place. Windows and Linux stage the plugin in the user's local data directory. The installer registers the local marketplace and sets approval mode to `prompt` for three outbound tools. On headless Linux, run the editor in a terminal and open the temporary loopback URL on the same host.
+Keep the macOS folder in place. Windows and Linux stage the plugin in the user's local data directory. The installer registers the local marketplace and sets approval mode to `prompt` for four outbound tools. On headless Linux, run the editor in a terminal and open the temporary loopback URL on the same host.
 
 Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your work and fully quit and reopen the desktop app. The language button in the top right switches between English and Chinese. Both views remember your choice locally.
 
@@ -51,9 +51,17 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default automatic request timeout is 180 seconds. Explicit model timeouts still apply. Outbound approvals stay enabled.
 
-Under **Quota handoff**, the default warning is 90% used in either reported 5-hour or weekly window. Zero disables warnings. Hooks query [Codex App Server](https://developers.openai.com/codex/app-server) at prompt submission and after selected tools, with a two-minute cache. Missing or expired windows cannot trigger a handoff. A warning asks Codex to save the goal, plan, progress and acceptance criteria locally. Each project and thread has a separate private plain-text file under `~/.config/codex-model-workers/.handoffs/`. Remove unneeded plans there.
+## Task flow protection
 
-The first save requests a terminal unless disabled. To open it manually, run `bash Continue.command` on macOS, `sh continue.sh` on Linux or `.\Continue.cmd` on Windows. If the quota expired before a plan was saved, use `python3 plugins/coanymodel/scripts/resume_external.py --project PATH`. Review the destination and plan before sharing. Press Enter to continue, or enter a task. Use `/clear` to reset chat history, `/status` to inspect quota and `/quit` to leave.
+Under **Routing → Task flow protection**, independently set the remaining 5-hour and weekly percentages. Defaults are 5% and 2%. Either threshold is inclusive. Zero triggers at exhaustion, and 100 triggers whenever that window is reported. Turn off protection to disable interception. Hooks use the [Codex App Server](https://learn.chatgpt.com/docs/app-server) with a 30-second cache while protection is enabled. A known window can be retained until its reset if a refresh fails. A window never reported cannot trigger protection.
+
+The separate planning warning defaults to 90% used. It asks Codex to save the goal, plan, progress and acceptance criteria in per-project, per-session private plain-text files under `~/.config/codex-model-workers/.handoffs/`. Set this warning to zero to disable planning.
+
+When active, [UserPromptSubmit](https://learn.chatgpt.com/docs/hooks) blocks a new native prompt and requests the protected chat panel. It cannot undo inference in progress. New text is a private plain-text draft under `~/.config/codex-model-workers/.drafts/`, valid for ten minutes. Expired files are removed when drafts are next checked.
+
+In **Protected chat**, check the recipient and draft ID, load the draft, optionally review and attach the matching plan, then send. Further messages go directly to the external provider with the current panel history. Replies appear in the panel. It sends no other chats or workspace attachments. Refreshing clears panel history. Normal native routing resumes when the threshold clears. If the sidebar is unavailable, use the same tab in the standalone local editor. For local file operations, use the separate terminal.
+
+To start the terminal, run `bash Continue.command` on macOS, `sh continue.sh` on Linux or `.\Continue.cmd` on Windows. If the quota expired before a plan was saved, use `python3 plugins/coanymodel/scripts/resume_external.py --project PATH`. Review the destination and plan before sharing. Press Enter to continue, or enter a task. Use `/clear` to reset chat history, `/status` to inspect quota and `/quit` to leave.
 
 The standalone Chat Completions session uses the selected provider for planning, coding, review and acceptance checks. It respects the local daily cap and concurrency limits. It has no native Codex sandbox or automatic reviewer. Inspect each file read, patch, unsandboxed command and result before approving it. Only run commands you understand. Availability depends on your provider. After reset, return to Codex manually. The plugin does not change your primary model or transfer chat history.
 

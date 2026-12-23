@@ -12,7 +12,7 @@ HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
 import server as worker
 import catalog
-import quota
+import protection
 import routing as rt
 from routing import check,Problem
 import platform_io as platform
@@ -38,13 +38,15 @@ def snapshot():
     data=worker.inventory()
     for m in data["models"]:
         m["base_url"]=models[m["alias"]]["base_url"]
-    data.update(language=language(),quota=quota.current(policy["warn_at"], refresh=bool(models) and policy["mode"]=="economy"),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),week=rt.usage(7),
+        m["destination"]=protection.destination(m["alias"],models[m["alias"]])
+    data.update(language=language(),quota=protection.state(policy,refresh=bool(models)),drafts=protection.drafts(),stages=rt.STAGES,roles=list(worker.ROLES),today=rt.usage(),week=rt.usage(7),
                 revision=revision(),inbox=str(rt.ROOT/"inbox"))
     return data
 
 
 def local_page():
     html=(HERE/"console.html").read_text(encoding="utf-8")
+    html=html.replace("/* protection */",(HERE/"protection.js").read_text(encoding="utf-8"))
     html=html.replace("/* autosync */",(HERE/"sync.js").read_text(encoding="utf-8"))
     return html.replace("/* transport */",(HERE/"editor.js").read_text(encoding="utf-8")).replace("/* locale */",(HERE/"locale.js").read_text(encoding="utf-8"))
 
@@ -152,6 +154,15 @@ def _action(d):
     return snapshot()
 
 
+def direct_action(op,d):
+    if op=="direct":
+        return protection.dispatch(d)
+    if d.get("discard") is True:
+        protection.path_for(d["key"]).unlink(missing_ok=True)
+        return {"discarded":True}
+    return protection.context(d["key"])
+
+
 class Local(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):
         pass
@@ -181,7 +192,7 @@ class Local(http.server.BaseHTTPRequestHandler):
             return
         try:
             n=int(self.headers["Content-Length"])
-            check(0<n<=131072,"请求长度不正确")
+            check(0<n<=524288,"请求长度不正确")
             d=json.loads(self.rfile.read(n))
             if d.get("op")!="read":
                 self.server.last=time.monotonic()
@@ -197,6 +208,8 @@ class Local(http.server.BaseHTTPRequestHandler):
             elif d.get("op")=="exit":
                 self.server.stop=True
                 out={}
+            elif d.get("op") in ("direct","draft"):
+                out=direct_action(d["op"],d)
             elif d.get("op")=="discover":
                 out=action(d)
             else:

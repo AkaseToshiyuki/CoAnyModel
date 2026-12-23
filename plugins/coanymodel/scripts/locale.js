@@ -1,5 +1,18 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'任务流程保护':'Task flow protection','保护模式':'Protection mode','自动接管':'Automatic handoff',
+'5 小时剩余 ≤ %':'5h remaining ≤ %','周额度剩余 ≤ %':'Weekly remaining ≤ %','剩余':'Remaining',
+'提前规划已用阈值（%，0 关闭）':'Plan ahead at % used (0 disables)','触发保护时':'On activation',
+'打开保护对话':'Open protected chat','只提示':'Notify only','保护对话':'Protected chat',
+'任一窗口达到阈值时拦截新提问，暂存本机草稿。确认后由外部模型直接回答。':'At either threshold, new prompts are held as local drafts. Review and send them to the selected model.',
+'新建对话':'New chat','保护中 · 外部模型':'Protection active · External model','外部模型直连':'Direct model chat',
+'接收模型':'Recipient','消息和本页对话历史将发给所选模型。不会自动上传其他聊天、工作区文件或附件。':'Your message and this panel conversation go to the selected model. Other chats, workspace files and attachments stay local.',
+'本机草稿（10 分钟有效）':'Local drafts (10 minutes)','载入草稿':'Load draft','附上以下计划和验收标准':'Include this plan and acceptance criteria',
+'输入任务，按 Ctrl / ⌘ + Enter 发送':'Enter a task. Press Ctrl / ⌘ + Enter to send.','发送给外部模型':'Send to model',
+'清空当前面板对话并载入草稿？':'Clear the panel conversation and load this draft?',
+'切换模型将清空当前对话，继续吗？':'Switch models and clear the conversation?',
+'模型已变更，请新建对话':'Model changed. Start a new chat.','等待外部模型…':'Waiting for model…',
+'你':'You','已完成':'Completed','请手动移除草稿':'Please remove the draft manually.',
 '保存接续计划后':'After saving the handoff','打开接续终端':'Open terminal','仅保存计划':'Save only',
 '额度接续':'Quota handoff','已用额度预警（%，0 关闭）':'Usage warning (%, 0 disables)',
 '暂无额度数据':'Usage unavailable','预警已关闭':'Warning disabled',
@@ -101,7 +114,7 @@ function translate(node){
     if(node.data!==text)node.data=text;
     return;
   }
-  if(node.nodeType!==Node.ELEMENT_NODE || node.matches('script,style,#language,#picked,#inbox,.entry strong'))return;
+  if(node.nodeType!==Node.ELEMENT_NODE || node.matches('script,style,#language,#picked,#inbox,#dialogue,#chatModel,.entry strong'))return;
   for(const attr of ['placeholder','aria-label']){
     if(!node.hasAttribute(attr))continue;
     const label=node.getAttributeNode(attr);
@@ -124,7 +137,7 @@ function initLanguage(value){
   setLanguage(value||(/^zh/i.test(navigator.language)?'zh':'en'));
   const observer=new MutationObserver(changes=>{
     for(const c of changes){
-      if(c.target.closest?.('script,style,#language,#picked,#inbox,.entry strong'))continue;
+      if(c.target.closest?.('script,style,#language,#picked,#inbox,#dialogue,#chatModel,.entry strong'))continue;
       if(c.type==='attributes')translate(c.target);
       else for(const n of c.addedNodes)translate(n);
     }

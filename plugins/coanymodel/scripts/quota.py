@@ -58,7 +58,7 @@ def probe():
                     if data.get("id")==i:
                         return data.get("result") or {}
                 raise OSError("No quota response")
-        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.5"}},1)
+        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.6"}},1)
         rpc("initialized",{})
         return rpc("account/rateLimits/read",{},2)
     finally:
@@ -75,24 +75,32 @@ def read(path):
     return json.loads(private_read(path,65536))
 
 
-def current(threshold,refresh=False):
+def current(threshold,refresh=False,monitor=False):
     now=int(time.time())
     path=rt.ROOT/".quota.json"
+    live=[]
     try:
         cache=read(path)
         rows=cache["windows"]
-        if not 0<=now-cache["at"]<TTL:
+        live=[r for r in rows if r["reset"] and r["reset"]>now
+              and r["window"] in WINDOWS.values() and 0<=r["used"]<=100]
+        if not 0<=now-cache["at"]<(30 if monitor else TTL):
             rows=None
         elif any(r["reset"] is not None and r["reset"]<=now for r in rows):
             rows=None
     except (rt.Problem,OSError,ValueError,KeyError,TypeError):
         rows=None
-    if rows is None and refresh and threshold:
+    if rows is None and refresh and (threshold or monitor):
         try:
             rows=normalize(probe(),now)
+            # Keep a previously reported window only until its known reset if a
+            # transient read omits it. A new reading for that window always wins.
+            if monitor:
+                present={r["window"] for r in rows}
+                rows.extend(r for r in live if r["window"] not in present)
             io.save(path,json.dumps(dict(at=now,windows=rows)))
         except (OSError,ValueError,TypeError,AttributeError,subprocess.SubprocessError):
-            rows=[]
+            rows=live if monitor else []
     rows=rows or []
     return dict(windows=rows,near=bool(threshold and any(r["used"]>=threshold for r in rows)))
 
@@ -148,7 +156,7 @@ def save_plan(args):
     io.save(path,raw)
     from server import config
     policy=config()[2]
-    opened=bool(first and policy["auto_open"] and policy["daily_limit"]!=0
+    opened=bool(first and not policy["protection"] and policy["auto_open"] and policy["daily_limit"]!=0
                 and current(policy["warn_at"])["near"] and open_terminal(args["ref"]))
     return {"saved":True,"terminal_requested":opened,"ref":args["ref"],"file":str(path),"launcher":str(Path(__file__).with_name("resume_external.py"))}
 

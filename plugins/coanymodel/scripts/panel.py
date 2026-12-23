@@ -9,9 +9,10 @@ import time
 import threading
 import routing as rt
 import open_panel
+import protection
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v035.html"
+URI="ui://coanymodel/console-v036.html"
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}
@@ -66,6 +67,14 @@ TOOLS=[
                FORM,META,False),
     definition("coanymodel_setup","打开 CoAnyModel 设置","Open the local CoAnyModel settings window on explicit user request. No model calls or key arguments.",{},{},False)
 ]
+TOOLS.extend([
+    definition("coanymodel_draft","本机草稿","Load or discard a local protected draft.",
+               {"key":{"type":"string","pattern":"^[0-9a-f]{32}$"},"discard":{"type":"boolean"}},META,False),
+    definition("coanymodel_direct","任务流程保护","Send this panel conversation to the chosen external model.",
+               {"alias":{"type":"string"},"destination":{"type":"string"},"revision":{"type":"string"},
+                "messages":{"type":"array","minItems":1,"maxItems":101,"items":{"type":"string"}}},META,False)
+])
+TOOLS[-1]["annotations"]["openWorldHint"]=True
 INDEX={t["name"]:t for t in TOOLS}
 for name in ("coanymodel_save","coanymodel_preview"):
     INDEX[name]["inputSchema"]["properties"]={**INDEX[name]["inputSchema"]["properties"],
@@ -83,6 +92,7 @@ def resource():
     _,after=local.split("<!-- /local -->")
     html=(before+after).replace("/* transport */",(HERE/"bridge.js").read_text(encoding="utf-8"))
     html=html.replace("＋ 添加模型","管理模型与密钥 ↗").replace('<button id="exit">关闭服务</button>',"")
+    html=html.replace("/* protection */",(HERE/"protection.js").read_text(encoding="utf-8"))
     html=html.replace("/* autosync */",(HERE/"sync.js").read_text(encoding="utf-8"))
     html=html.replace("/* locale */",(HERE/"locale.js").read_text(encoding="utf-8"))
     return {**RESOURCE,"text":html,"_meta":{"ui":{"prefersBorder":False,
@@ -95,6 +105,10 @@ def call(name,args):
         schema=INDEX[name]["inputSchema"]
         rt.check(isinstance(args,dict) and set(schema["required"])<=set(args)<=set(schema["properties"]),
                  "Invalid panel arguments")
+        if name in ("coanymodel_direct","coanymodel_draft"):
+            op="direct" if name=="coanymodel_direct" else "draft"
+            result=local.direct_action(op,args)
+            return {"content":[{"type":"text","text":"CoAnyModel"}],"structuredContent":result}
         with LOCK:
             if name=="coanymodel_save":
                 if set(args)=={"language"}:

@@ -6,7 +6,7 @@ function send(msg){window.parent.postMessage({jsonrpc:'2.0',...msg},'*')}
 function request(method,params){
   return new Promise((resolve,reject)=>{
     const id=++rpcId;
-    const timer=setTimeout(()=>{pending.delete(id);reject(Error('连接超时，请重新打开 CoAnyModel'))},45000);
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error('连接超时，请重新打开 CoAnyModel'))},params?.name==="coanymodel_direct"?205000:45000);
     pending.set(id,{resolve,reject,timer});send({id,method,params});
   });
 }
@@ -24,7 +24,7 @@ window.addEventListener('message',e=>{
   pending.delete(m.id);clearTimeout(h.timer);
   if(m.error)h.reject(Error(m.error.message));else h.resolve(m.result);
 });
-const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.5'},appCapabilities:{},protocolVersion:'2026-01-26'})
+const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.6'},appCapabilities:{},protocolVersion:'2026-01-26'})
   .then(()=>send({method:'ui/notifications/initialized',params:{}}));
 async function post(op,extra={}){
   await ready;
@@ -33,8 +33,8 @@ async function post(op,extra={}){
     const snapshot=await Promise.race([initialData,new Promise(resolve=>setTimeout(()=>resolve(null),750))]);
     if(snapshot)return snapshot;
   }
-  const name={read:'dashboard',preview:'coanymodel_preview',policy:'coanymodel_save',language:'coanymodel_save',open:'coanymodel_setup'}[op];
-  const args=op==='language'?extra:(op==='preview'||op==='policy')?{revision:data.revision,...extra}:{};
+  const name={direct:'coanymodel_direct',draft:'coanymodel_draft',read:'dashboard',preview:'coanymodel_preview',policy:'coanymodel_save',language:'coanymodel_save',open:'coanymodel_setup'}[op];
+  const args=['language','direct','draft'].includes(op)?extra:(op==='preview'||op==='policy')?{revision:data.revision,...extra}:{};
   const r=await request('tools/call',{name,arguments:args});
   if(r.isError)throw Error(r.content?.[0]?.text||'本次操作未完成');
   if(op==='open')return r.structuredContent||{state:'unconfirmed'};

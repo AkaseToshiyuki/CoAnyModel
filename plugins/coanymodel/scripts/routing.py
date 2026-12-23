@@ -23,7 +23,8 @@ STAGES = {
     "final": ("结论与交付","analyst")
 }
 DEFAULT_RULES = {s:("codex" if s in ("plan","verify","final") else "auto") for s in STAGES}
-DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1)
+DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1,
+               protection=1, protect5=5, protect7=2)
 LEVELS = ("small","standard","bulk","complex")
 ACCESS = ("restricted","staged","shareable")
 
@@ -49,7 +50,8 @@ def policy(doc, models):
     p["rules"] = {**DEFAULT_RULES,**rules}
     limit=p["daily_limit"]
     check(limit is None or type(limit) is int and 0<=limit<=9007199254740991,"Invalid daily_limit")
-    for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,1),("auto_open",0,1)):
+    for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,1),("auto_open",0,1),
+                  ("protection",0,1),("protect5",0,100),("protect7",0,100)):
         check(type(p[k]) is int and a<=p[k]<=b,"Invalid "+k)
     return p
 

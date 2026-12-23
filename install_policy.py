@@ -1,4 +1,4 @@
-"""Use Codex's config API to request approval only for the three external tools."""
+"""Use Codex's config API to request approval only for the external tools."""
 import json
 import subprocess
 import sys
@@ -6,7 +6,7 @@ import threading
 
 
 name = "coanymodel@coanymodel-local"
-calls = ["worker_analyze","worker_spawn","worker_followup"]
+calls = ["worker_analyze","worker_spawn","worker_followup","coanymodel_direct"]
 proc = subprocess.Popen([sys.argv[1],"app-server"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8")
 
 
@@ -34,7 +34,7 @@ timer=threading.Timer(35,proc.kill)
 timer.daemon=True
 timer.start()
 try:
-    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.5"}},1)
+    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.6"}},1)
     rpc("initialized",{},0)
     existing = settings(2)
     path = "plugins."+name+".mcp_servers.coanymodel.tools."
@@ -45,7 +45,7 @@ try:
     actual=settings(4)
     if not all(actual.get(t,{}).get("approval_mode")=="prompt" for t in calls):
         raise RuntimeError("Approval settings could not be verified")
-    print("已核对 3 个外发工具的审批设置。未修改全局审批人。")
+    print("已核对 4 个外发工具的审批设置。未修改全局审批人。")
 finally:
     timer.cancel()
     proc.terminate()

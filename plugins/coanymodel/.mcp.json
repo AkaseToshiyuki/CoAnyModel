@@ -18,6 +18,9 @@
         },
         "worker_followup": {
           "approval_mode": "prompt"
+        },
+        "coanymodel_direct": {
+          "approval_mode": "prompt"
         }
       }
     }
