@@ -12,7 +12,13 @@ import open_panel
 import protection
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v036b.html"
+# A new card can be served by an older MCP process in an existing thread.
+# Keep the advertised URI stable across releases, including same-version hotfixes.
+URI="ui://coanymodel/console-v3.html"
+RESOURCE_URIS=frozenset({URI} | {
+    "ui://coanymodel/console-v"+suffix+".html"
+    for suffix in ("032","033","034","034b","035","036","036b")
+})
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}

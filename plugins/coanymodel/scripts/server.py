@@ -492,8 +492,9 @@ def serve():
             elif method=="resources/list":
                 reply(i,{"resources":[panel.RESOURCE]})
             elif method=="resources/read":
-                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v036.html","ui://coanymodel/console-v035.html","ui://coanymodel/console-v034b.html","ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
-                    reply(i,{"contents":[{**panel.resource(),"uri":params["uri"]}]})
+                uri=params.get("uri")
+                if isinstance(uri,str) and uri in panel.RESOURCE_URIS:
+                    reply(i,{"contents":[{**panel.resource(),"uri":uri}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})
             elif method=="tools/call":

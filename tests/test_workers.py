@@ -348,6 +348,7 @@ class Integration(unittest.TestCase):
         meta=entry["_meta"]
         self.assertEqual([x["type"] for x in meta["openai/ui"]["entrypoints"]],["global","thread"])
         uri=meta["ui"]["resourceUri"]
+        self.assertEqual(uri,"ui://coanymodel/console-v3.html")
         if CODEX:
             result=self.rpc("mcpServer/resource/read",dict(server="coanymodel",uri=uri,threadId=self.tid))
             out=self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool="dashboard",arguments={}))
@@ -365,6 +366,16 @@ class Integration(unittest.TestCase):
             self.assertTrue(all(r["session"]==self.tid for r in rows))
         self.assertTrue(all(r["source"]=="codex" for r in rows))
 
+
+    def test_dashboard_legacy_addresses(self):
+        for suffix in ("3","032","033","034","034b","035","036","036b"):
+            uri="ui://coanymodel/console-v"+suffix+".html"
+            if CODEX:
+                r=self.rpc("mcpServer/resource/read",dict(server="coanymodel",uri=uri,threadId=self.tid))
+            else:
+                r=self.rpc("resources/read",dict(uri=uri))
+            self.assertEqual(r["contents"][0]["uri"],uri)
+            self.assertIn("ui/initialize",r["contents"][0]["text"])
 
     def test_13_sidebar_fallback(self):
         import runpy
