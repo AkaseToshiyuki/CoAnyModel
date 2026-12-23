@@ -317,6 +317,8 @@ class Integration(unittest.TestCase):
         self.set_policy(mode="economy",rules={"tests":"external:b"})
         msg=run()
         self.assertIn("tests=external:b",msg)
+        self.assertIn("intent=auto",msg)
+        self.assertIn("4000 characters",msg)
         self.assertNotIn("SECRET_CANARY",msg)
         self.assertNotIn(SECRET,msg)
         self.set_policy()
@@ -466,6 +468,30 @@ class Integration(unittest.TestCase):
         self.assertNotIn("bottom:22px",html)
         self.assertNotIn("X-Local",html)
 
+
+    def test_19_autosave_and_stale_window(self):
+        import panel
+        html=panel.resource()["text"]
+        for target in ('id="save"','id="reload"','id="exit"','id="modelForm"'):
+            self.assertNotIn(target,html)
+        for fn in ("flushSettings","mergeSettings","syncView"):
+            self.assertIn(fn,html)
+        def call(name,**args):
+            if CODEX:
+                return self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool=name,arguments=args))
+            return self.rpc("tools/call",dict(name=name,arguments=args))
+        orig=self.path.read_text()
+        try:
+            old=call("dashboard")["structuredContent"]
+            form={k:old[k] for k in ("revision","policy","routes")}
+            form["policy"]["threshold"]=6578
+            first=call("coanymodel_save",**form)
+            self.assertEqual(first["structuredContent"]["policy"]["threshold"],6578)
+            form["policy"]["threshold"]=4892
+            self.assertTrue(call("coanymodel_save",**form)["isError"])
+            self.assertEqual(call("dashboard")["structuredContent"]["policy"]["threshold"],6578)
+        finally:
+            self.path.write_text(orig)
 
 if __name__=="__main__":
     signal.alarm(60)

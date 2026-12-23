@@ -36,16 +36,17 @@ dialog{width:min(590px,95vw);max-height:94vh;color:inherit;padding:24px}dialog::
 .tools{display:flex;gap:8px}.tools:empty{display:none}.tools button{padding:7px 10px}
 #modelForm .two{gap:12px 16px}#modelForm h2{font-size:19px}#detect{padding:4px 10px}.meta{font-size:12px;color:var(--muted);overflow-wrap:anywhere}.meta:empty,#err:empty{display:none}
 @media(max-width:850px){.grid{grid-template-columns:minmax(0,1fr)}.stats{grid-template-columns:1fr 1fr}.box,dialog{padding:15px}nav{gap:16px}.hide{display:none}header b{font-size:16px}h1{font-size:22px}.row{gap:9px}.two,.entry{gap:10px}th,td{font-size:13px}.entry,html[lang=en] .entry{grid-template-columns:1fr 1fr}.entry>div:first-child{grid-column:1/-1}}
-@media(max-width:510px){.box{padding:12px}.row{gap:7px}nav{gap:12px}h1{font-size:19px}#dirty{display:none}#save{margin-left:auto}
+@media(max-width:510px){.box{padding:12px}.row{gap:7px}nav{gap:12px}h1{font-size:19px}#dirty{font-size:11px}
 #rules td:last-child,#rules th:last-child{display:none}td select{max-width:48vw}td,th{font-size:12px}select,input{padding:7px}#usage table{table-layout:fixed}.mode{padding:9px}.mode small{font-size:11px}}
 @media(max-width:360px){nav button,button{font-size:12px;padding:6px}nav{gap:6px}header>div{gap:6px}.mark{display:none}.tag{display:none}.two{grid-template-columns:1fr}}
 .launch-status{font-size:13px;color:var(--green);margin-top:10px;overflow-wrap:anywhere}
 .launch-status.warn-text{color:#ffbe88}
 main{padding-bottom:max(110px,env(safe-area-inset-bottom))}
 html{scroll-padding-bottom:110px}
+#dirty,#modelStatus{color:var(--green)} #dirty.warn-text{color:#ffbe88} .actions #modelStatus{margin-right:auto}
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.3</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
-<main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty"></small><button id="save" class="primary">保存设置</button></div>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.4</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
+<main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
 <div class="split"><div class="box"><h2>工作模式</h2><div class="two"><button id="manual" class="mode">手动分配<small>未指定的任务留给 Codex</small></button><button id="economy" class="mode">智能节流<small>优先外派长文本和批量任务</small></button></div></div>
@@ -54,12 +55,12 @@ html{scroll-padding-bottom:110px}
 <div class="box"><h2>分工预演</h2><div class="two"><label>阶段<select id="stage"></select></label><label>工作量<select id="work"><option value="standard">普通</option><option value="small">短任务</option><option value="bulk">批量</option><option value="complex">复杂判断</option></select></label>
 <label>输入字符数<input id="length" type="number" value="12000" min="0"></label><label>材料范围<select id="access"><option value="shareable">允许外发</option><option value="staged">专用收件目录</option><option value="restricted">禁止外发</option></select></label></div>
 <div class="pale"><strong id="dest"></strong><p id="why"></p></div><small>按当前设置预演</small></div>
-<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="10000"></label><label>全局最大并发<input id="parallel" type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" type="number" min="100" max="120000"></label></div></div>
+<div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" required type="number" min="0" max="10000"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"></label></div></div>
 </aside></section>
 <section id="models" class="split" hidden><div class="box"><div class="row"><h2>外部模型</h2><button class="primary push add">＋ 添加模型</button></div><div id="modelrows"></div><p class="mini">每个模型的并发数同时受全局上限约束。</p><p id="empty" class="space">尚未添加模型。</p></div>
 <div class="box"><h2>角色默认模型</h2><div class="two" id="roleRows"></div></div>
 <div class="box"><h2>按模型放行文件</h2><p>把 UTF-8 文本放入 <code id="inbox"></code> 下对应的模型别名目录。</p></div></section>
-<section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2><button class="push" id="reload">刷新记录</button></div><div class="stats" id="stats"></div><div class="box"><h2>近 7 日</h2><table><thead><tr><th>模型</th><th>阶段</th><th>成功 / 调用</th><th>已报告 Token</th><th>平均耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
+<section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2></div><div class="stats" id="stats"></div><div class="box"><h2>近 7 日</h2><table><thead><tr><th>模型</th><th>阶段</th><th>成功 / 调用</th><th>已报告 Token</th><th>平均耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
 <div id="notice" role="status" hidden></div></main>
 <!-- local -->
 <dialog id="modal">
@@ -82,7 +83,7 @@ html{scroll-padding-bottom:110px}
 </div>
 <p class="mini">密钥以明文保存在本机，仅当前用户可读。</p>
 <p id="err" role="alert"></p>
-<div class="actions"><button type="button" id="cancel">取消</button><button class="primary">保存模型</button></div>
+<div class="actions"><small id="modelStatus" role="status"></small><button type="button" id="cancel">关闭窗口</button></div>
 </form>
 </dialog>
 <!-- /local -->
@@ -119,26 +120,25 @@ function modelCard(m){
 function el(tag,text){let x=document.createElement(tag);if(text!==undefined)x.textContent=text;return x}
 function options(id,arr,current){let s=typeof id==='string'?$(id):id;s.replaceChildren();for(let [v,t] of arr)s.add(new Option(t,v));s.value=current;return s}
 function row(id,values){let tr=el('tr');for(let v of values){let td=el('td');if(v instanceof Node)td.append(v);else td.textContent=v;tr.append(td)}$(id).append(tr)}
-function status(){for(let k of ['manual','economy'])$(k).classList.toggle('selected',mode===k);$('dirty').textContent=dirty?'尚未保存':'';$('save').disabled=!dirty;$('state').textContent=data.models.length?data.models.length+' 个模型':'等待配置';$('state').className='tag'+(data.models.length?'':' warn')}
+function status(){for(let k of ['manual','economy'])$(k).classList.toggle('selected',mode===k);$('state').textContent=data.models.length?data.models.length+' 个模型':'等待配置';$('state').className='tag'+(data.models.length?'':' warn')}
 function settings(){let rules={},routes={},policy={mode,rules};for(let k in data.stages)rules[k]=$('rule_'+k).value;for(let k of data.roles)if($('role_'+k).value)routes[k]=$('role_'+k).value;for(let k of ['daily_limit','parallel','threshold'])policy[k]=Number($(k).value);const tuning=Object.create(null);
 for(const m of data.models)tuning[m.alias]={reasoning_effort:$('effort_'+m.alias).value,max_parallel:$('limit_'+m.alias).value===''?null:Number($('limit_'+m.alias).value)};
 return {policy,routes,tuning}}
 async function preview(){let i=++seq;try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason}catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
-function change(){dirty=true;status();preview()}
+/* autosync */
 function activity(d){$('stats').replaceChildren();$('records').replaceChildren();for(let [label,v] of [['今日调用',d.today.calls+' / '+d.policy.daily_limit],['今日完成',d.today.completed],['已报告 Token',d.today.reported_tokens],['未报告用量',d.today.without_usage]]){let x=el('div');x.className='box';let n=el('div',v);n.className='number';x.append(el('small',label),n);$('stats').append(x)}for(let r of d.week.breakdown)row('records',[r.alias,d.stages[r.stage]?.[0]||r.stage,r.completed+' / '+r.calls,r.reported_tokens,r.avg_ms===null?'—':(r.avg_ms/1000).toFixed(1)+' s'])}
-function render(d){data=d;initLanguage(d.language);dirty=false;mode=d.policy.mode;status();let choices=d.models.map(m=>[m.alias,m.alias]);$('setup').hidden=!!choices.length;$('empty').hidden=!!choices.length;$('inbox').textContent=d.inbox;for(let id of ['rows','modelrows','roleRows'])$(id).replaceChildren();
+function render(d){data=d;syncStatus('自动保存');initLanguage(d.language);dirty=false;mode=d.policy.mode;status();let choices=d.models.map(m=>[m.alias,m.alias]);$('setup').hidden=!!choices.length;$('empty').hidden=!!choices.length;$('inbox').textContent=d.inbox;for(let id of ['rows','modelrows','roleRows'])$(id).replaceChildren();
 options('stage',Object.entries(d.stages).map(([k,v])=>[k,v[0]]),$('stage').value||'logs');
 for(let [s,[title,role]] of Object.entries(d.stages)){let select=options(el('select'),[['auto','跟随模式'],['codex','固定 Codex'],...choices.map(([v])=>['external:'+v,'固定外部 · '+v])],d.policy.rules[s]);select.id='rule_'+s;select.setAttribute('aria-label',title);select.onchange=change;row('rows',[title,select,names[role]])}
 for(let k of ['daily_limit','parallel','threshold']){$(k).value=d.policy[k];$(k).oninput=change}
 for(let r of d.roles){let l=el('label',names[r]);let s=options(el('select'),[['','不指定'],...choices],d.routes[r]||'');s.id='role_'+r;s.onchange=change;l.append(s);$('roleRows').append(l)}
 d.models.forEach(modelCard);
 activity(d);preview()}
-document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['rules','models','usage'].forEach((x,j)=>$(x).hidden=i!==j)});
+document.querySelectorAll('nav button').forEach((b,i)=>b.onclick=()=>{document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));['rules','models','usage'].forEach((x,j)=>$(x).hidden=i!==j);syncView()});
 for(let k of ['manual','economy'])$(k).onclick=()=>{mode=k;change()};
 for(let k of ['stage','length','work','access'])$(k).oninput=preview;
-$('save').onclick=async()=>{try{render(await post('policy',settings()));say('设置已保存')}catch(e){say(e.message)}};
 $('reset').onclick=()=>{for(let k in data.stages)$('rule_'+k).value=['plan','verify','final'].includes(k)?'codex':'auto';change()};
-$('reload').onclick=async()=>{try{activity(await post('read'))}catch(e){say(e.message)}};
 bindControls();
+bindSync();
 post('read').then(d=>{render(d);if(d.manage)openModels()}).catch(e=>say(e.message,true))
 </script></html>

@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.3
+# CoAnyModel 0.3.4
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -26,11 +26,13 @@ Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your 
 1. Choose **Models & roles → Manage models & keys**. The first model form opens automatically in your browser. For additional models, choose **Add model**. Check the status under the button in Codex.
 2. Choose DeepSeek, Qwen, Kimi, OpenRouter, local vLLM or a custom base URL. Include the version path when needed, for example `http://127.0.0.1:8000/v1`. Enter the API key. Unauthenticated loopback endpoints can leave it blank.
 3. The editor requests `GET /models` from that base URL. Select a model or enter its ID manually. It reads the name, context window, output limit and reasoning levels when available. You can fill in missing context lengths or refresh existing entries with **Edit → Detect again**. Discovery sends no inference request.
-4. Save the model. Refresh the sidebar and assign roles. In manual mode the first model is assigned to all four roles.
+4. Choose a model when multiple results are returned. Valid edits save automatically. Return to the sidebar to assign roles. In manual mode the first model is assigned to all four roles.
 
 **Reasoning effort** defaults to the provider setting and adds no extra parameter. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
 
 **Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess requests return a busy error before dispatch. The daily cap defaults to 30 calls. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
+
+The sidebar syncs settings on focus and checks for changes every six seconds while visible. If two windows update the same field concurrently, the first write wins and the other window shows a conflict.
 
 ## Use it in Codex
 

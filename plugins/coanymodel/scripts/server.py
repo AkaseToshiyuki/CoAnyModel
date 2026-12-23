@@ -446,7 +446,7 @@ def serve():
             i, method, params = r["id"], r.get("method"), r.get("params") or {}
             if method=="initialize":
                 reply(i,dict(protocolVersion="2025-06-18",capabilities={"tools":{},"resources":{}},
-                             serverInfo={"name":"coanymodel","version":"0.3.3"}))
+                             serverInfo={"name":"coanymodel","version":"0.3.4"}))
             elif method=="ping":
                 reply(i,{})
             elif method=="tools/list":
@@ -454,7 +454,7 @@ def serve():
             elif method=="resources/list":
                 reply(i,{"resources":[panel.RESOURCE]})
             elif method=="resources/read":
-                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
+                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
                     reply(i,{"contents":[{**panel.resource(),"uri":params["uri"]}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})

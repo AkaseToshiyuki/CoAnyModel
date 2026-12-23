@@ -11,7 +11,7 @@ import routing as rt
 import open_panel
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v033.html"
+URI="ui://coanymodel/console-v034.html"
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}
@@ -75,7 +75,8 @@ def resource():
     before,local=html.split("<!-- local -->")
     _,after=local.split("<!-- /local -->")
     html=(before+after).replace("/* transport */",(HERE/"bridge.js").read_text())
-    html=html.replace("＋ 添加模型","管理模型与密钥 ↗").replace("关闭服务","刷新")
+    html=html.replace("＋ 添加模型","管理模型与密钥 ↗").replace('<button id="exit">关闭服务</button>',"")
+    html=html.replace("/* autosync */",(HERE/"sync.js").read_text())
     html=html.replace("/* locale */",(HERE/"locale.js").read_text())
     return {**RESOURCE,"text":html,"_meta":{"ui":{"prefersBorder":False,
             "csp":{"connectDomains":[],"resourceDomains":[]}}}}
@@ -95,7 +96,7 @@ def call(name,args):
                 rt.check(set(FORM)<=set(args) and "language" not in args,"Invalid settings")
             if name=="coanymodel_setup":
                 state=launch_editor()
-                summary=("浏览器已打开模型设置。保存后请刷新。" if state=="ready" else
+                summary=("浏览器已打开模型设置，更改将自动同步。" if state=="ready" else
                          "未收到浏览器确认。请检查浏览器，或运行 Console.command。")
                 return {"content":[{"type":"text","text":summary}],"structuredContent":{"state":state}}
             op={"dashboard":"read","coanymodel_save":"policy","coanymodel_preview":"preview"}[name]

@@ -24,7 +24,7 @@ window.addEventListener('message',e=>{
   pending.delete(m.id);clearTimeout(h.timer);
   if(m.error)h.reject(Error(m.error.message));else h.resolve(m.result);
 });
-const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.3'},appCapabilities:{},protocolVersion:'2026-01-26'})
+const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.4'},appCapabilities:{},protocolVersion:'2026-01-26'})
   .then(()=>send({method:'ui/notifications/initialized',params:{}}));
 async function post(op,extra={}){
   await ready;
@@ -58,35 +58,17 @@ function bindControls(){
       note.textContent=text;
     }
   }
-  let watching=false,refreshing=false;
-  async function refresh(manual=false){
-    if(refreshing||(!manual&&!watching))return;
-    if(dirty)return message('请先保存设置',true);
-    refreshing=true;
-    try{
-      const old=data.revision;
-      const fresh=await post('read');
-      if(dirty||data.revision!==old)return;
-      if(manual||fresh.revision!==old){
-        render(fresh);message('');watching=false;
-        if(fresh.revision!==old)say('已同步模型设置');
-      }
-    }catch(e){if(manual)say(e.message)}
-    finally{refreshing=false}
-  }
+  window.addEventListener('models-synced',()=>message(''));
   buttons.forEach(b=>b.onclick=async()=>{
-    if(dirty)return message('请先保存设置',true);
+    if(dirty&&!await flushSettings())return message('请检查设置',true);
     buttons.forEach(x=>x.disabled=true);
     message('正在打开本机浏览器…');
     try{
       const result=await post('open');
-      watching=true;
-      if(result.state==='ready')message('浏览器已打开模型设置。保存后请刷新。');
+
+      if(result.state==='ready')message('浏览器已打开模型设置，更改将自动同步。');
       else message('未收到浏览器确认。请检查浏览器，或运行 Console.command。',true);
     }catch(e){message(e.message||'无法打开浏览器。请运行 Console.command。',true)}
     finally{buttons.forEach(x=>x.disabled=false)}
   });
-  $('exit').onclick=()=>refresh(true);
-  window.addEventListener('focus',()=>refresh());
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 }

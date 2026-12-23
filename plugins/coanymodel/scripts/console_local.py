@@ -1,5 +1,6 @@
 """Short-lived, loopback-only editor for CoAnyModel."""
 import http.server
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -53,10 +54,22 @@ def snapshot():
 
 def local_page():
     html=(HERE/"console.html").read_text()
+    html=html.replace("/* autosync */",(HERE/"sync.js").read_text())
     return html.replace("/* transport */",(HERE/"editor.js").read_text()).replace("/* locale */",(HERE/"locale.js").read_text())
 
 
 def action(d):
+    # Serialize the revision check and replacement across sidebar and browser processes.
+    if d.get("op")=="discover":
+        return _action(d)
+    rt.ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
+    fd=os.open(rt.ROOT/"settings.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    with os.fdopen(fd,"rb") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        return _action(d)
+
+
+def _action(d):
     op=d.get("op")
     if op=="language":
         check(d.get("language") in ("en","zh"),"Invalid language")
@@ -65,7 +78,7 @@ def action(d):
     if op=="read":
         return snapshot()
     models,routes,policy=worker.config()
-    check(d.get("revision")==revision(),"设置已变化，请刷新页面")
+    check(d.get("revision")==revision(),"设置已在其他窗口更改")
     if op=="discover":
         base=d["base_url"].strip().rstrip("/")
         k=d.get("key","").strip()
@@ -173,11 +186,12 @@ class Local(http.server.BaseHTTPRequestHandler):
             or not secrets.compare_digest(self.headers.get("X-Local","").encode(),self.server.ticket.encode())):
             self.send(403,b"{}")
             return
-        self.server.last=time.monotonic()
         try:
             n=int(self.headers["Content-Length"])
             check(0<n<=131072,"请求长度不正确")
             d=json.loads(self.rfile.read(n))
+            if d.get("op")!="read":
+                self.server.last=time.monotonic()
             if d.get("op")=="ready":
                 with self.server.lock:
                     if self.server.manage and not self.server.confirmed:
