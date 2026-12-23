@@ -113,8 +113,9 @@ class Integration(unittest.TestCase):
         else:
             cmd = [sys.executable,"-I","-B",str(SERVER)]
         cls.proc = subprocess.Popen(cmd,cwd=home,env=env,stdout=subprocess.PIPE,
-                                    stdin=subprocess.PIPE,text=True)
+                                    stdin=subprocess.PIPE,text=True,encoding='utf-8')
         cls.seq = 0
+        cls.addClassCleanup(cls.cleanup)
         init = {"clientInfo":{"name":"offline-test","version":"1.0"},"capabilities":{}}
         if CODEX:
             init["capabilities"]["experimentalApi"] = True
@@ -176,7 +177,7 @@ class Integration(unittest.TestCase):
         return s if fail else json.loads(s)
 
     @classmethod
-    def tearDownClass(cls):
+    def cleanup(cls):
         cls.proc.stdin.close()
         try:
             cls.proc.wait(timeout=3)

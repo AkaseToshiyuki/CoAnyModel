@@ -221,7 +221,7 @@ def material(alias, names):
                     fd=os.open(n,os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,dir_fd=directory)
                     stream=os.fdopen(fd,"rb")
                 with stream as f:
-                    st = os.fstat(fd)
+                    st = os.fstat(f.fileno())
                     check(stat.S_ISREG(st.st_mode) and (platform.WINDOWS or st.st_uid==os.getuid())
                           and st.st_nlink==1 and st.st_size<=480000,"Invalid staged file")
                     data = f.read(480001).decode("utf-8-sig")
@@ -463,7 +463,7 @@ def serve():
             elif method=="resources/list":
                 reply(i,{"resources":[panel.RESOURCE]})
             elif method=="resources/read":
-                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
+                if params.get("uri") in (panel.URI,"ui://coanymodel/console-v034.html","ui://coanymodel/console-v033.html","ui://coanymodel/console-v032.html","ui://coanymodel/console-v3.html"):
                     reply(i,{"contents":[{**panel.resource(),"uri":params["uri"]}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})

@@ -27,7 +27,7 @@ const en={
 '重新检测':'Detect again','可用模型':'Available models','模型 ID':'Model ID','可手动填写':'Enter an ID manually',
 '上下文长度':'Context window','未返回，可填写':'Unknown, enter manually','输出上限（Token）':'Output limit (tokens)',
 '思考强度':'Reasoning effort','最大并发':'Max concurrency','跟随全局':'Use global limit','输出参数':'Output parameter',
-'密钥以明文保存在本机，仅当前用户可读。':'The key is stored locally in an owner-only plain text file.',
+'密钥保存在当前用户的本机配置中。':'Keys are stored locally in your user profile.',
 '取消':'Cancel','保存模型':'Save model','分析':'Analyst','编写':'Coder','审查':'Reviewer','测试':'Tester',
 '关闭':'Off','最低':'Minimal','低':'Low','中':'Medium','高':'High','极高':'Extra high','最高':'Max',
 '模型默认':'Model default','检查密钥':'Check API key','尚未保存':'Unsaved','等待配置':'No models',

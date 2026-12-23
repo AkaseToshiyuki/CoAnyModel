@@ -11,7 +11,7 @@ import routing as rt
 import open_panel
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v034.html"
+URI="ui://coanymodel/console-v034b.html"
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}

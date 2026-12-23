@@ -85,6 +85,8 @@ def main():
     routes.update({role:alias for role in chosen})
     doc=dict(models=models,routes=routes,policy=policy)
     core["validate"](doc)
+    if policy["daily_limit"] is None:
+        doc["policy"]={k:v for k,v in policy.items() if k!="daily_limit"}
     raw=json.dumps(doc,indent=2,ensure_ascii=False)
     if len(raw.encode())>=131072:
         raise SystemExit("配置过大")

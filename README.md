@@ -2,24 +2,23 @@
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
-CoAnyModel is a macOS Codex plugin for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or let Codex route long inputs and batch work. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
+CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or let Codex route long inputs and batch work. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
 
 ![CoAnyModel routing dashboard with a simulated model](docs/en.png)
 
 ## Install
 
-You need macOS, the Codex CLI, a client with local plugin support and Python 3.9+ at `/usr/bin/python3`.
+Install the Codex CLI and Python 3.9+ and use a Codex client with local plugin support. [Download the ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip) or clone the repository. Run the commands from the extracted folder.
 
-```sh
-git clone https://github.com/AkaseToshiyuki/CoAnyModel.git
-cd CoAnyModel
-bash Install.command
-bash Console.command
-```
+| System | Install or update | Open the model editor |
+| --- | --- | --- |
+| Windows (PowerShell) | `.\Install.cmd` | `.\Console.cmd` |
+| Linux | `sh install.sh` | `sh console.sh` |
+| macOS | `bash Install.command` | `bash Console.command` |
 
-Alternatively, [download the ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip), extract it to a permanent folder and run the last two commands there. The installer registers a local marketplace, installs the plugin and sets approval mode to `prompt` for the three outbound worker tools. Keep the folder in place.
+Keep the macOS folder in place. Windows and Linux stage the plugin in the user's local data directory. The installer registers the local marketplace and sets approval mode to `prompt` for three outbound tools. On headless Linux, run the editor in a terminal and open the temporary loopback URL on the same host.
 
-Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your work and fully quit and reopen the desktop app. **Console.command** opens the standalone editor directly. The language button in the top right switches between English and Chinese. Both views remember your choice locally.
+Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your work and fully quit and reopen the desktop app. The language button in the top right switches between English and Chinese. Both views remember your choice locally.
 
 ## Connect a model
 
@@ -50,7 +49,7 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Data and limits
 
-Keys are stored as owner-only plain text files in `~/.config/codex-model-workers/keys/`. The local editor binds to loopback and closes after 15 idle minutes. Use HTTPS for remote services. Do not paste keys into chat. Only send materials you may share with the selected provider.
+Keys are stored under `~/.config/codex-model-workers/keys/` in your home directory. Windows protects new keys with per-user DPAPI and file permissions. Re-enter legacy Windows keys to encrypt them. macOS and Linux use owner-only plain text files (0600). The local editor binds to loopback and closes after 15 idle minutes. Use HTTPS for remote services. Do not paste keys into chat. Only send materials you may share with the selected provider.
 
 For long inputs, stage UTF-8 text files in `~/.config/codex-model-workers/inbox/<alias>/` and ask Codex to send named files via `inputs`. The plugin supports up to eight files, 480,000 bytes each, within a total 120,000-character conversation limit. The provider's token window also applies. The plugin does not tokenize or automatically split requests.
 
@@ -58,13 +57,14 @@ Usage records contain local call metadata and reported token counts. External to
 
 ## Update, test and remove
 
-For a Git checkout, run `git pull --ff-only` and then `bash Install.command`. Reopen the client to pick up the new MCP service.
+For a Git checkout, run `git pull --ff-only` and rerun the installer for your system. Reopen the client to pick up the new MCP service.
 
-The test suites use a mock loopback provider and temporary home directories. The second also exercises the Codex app server.
+The test suites use a mock loopback provider and temporary home directories. The last also exercises the Codex app server.
 
 ```sh
-/usr/bin/python3 -B tests/test_workers.py
-/usr/bin/python3 -B tests/test_workers.py --codex
+python3 -B tests/test_platform.py
+python3 -B tests/test_workers.py
+python3 -B tests/test_workers.py --codex
 ```
 
 To uninstall, run `codex plugin remove coanymodel@coanymodel-local` and `codex plugin marketplace remove coanymodel-local`. Local settings and keys remain in the configuration directory.

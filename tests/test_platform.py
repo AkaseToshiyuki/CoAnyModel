@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,6 +33,23 @@ class PlatformTests(unittest.TestCase):
             os.link(secret,extra)
             with self.assertRaises(server.Problem):
                 server.private_read(secret,8192)
+
+    @unittest.skipUnless(shutil.which("codex"),"Codex CLI required")
+    def test_install(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home=Path(tmp)/"Installer Test"
+            home.mkdir()
+            data=home/"Data"
+            codex=home/".codex"
+            codex.mkdir()
+            env=dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(codex),
+                     LOCALAPPDATA=str(data),XDG_DATA_HOME=str(data))
+            cmd=["cmd.exe","/d","/c","Install.cmd"] if os.name=="nt" else ["sh","install.sh"]
+            subprocess.run(cmd,cwd=ROOT,env=env,stdin=subprocess.DEVNULL,timeout=90,check=True)
+            if sys.platform=="darwin":
+                data=home/"Library"/"Application Support"
+            self.assertTrue((data/"CoAnyModel"/"marketplace"/PLUGIN/".mcp.json").is_file())
+            self.assertIn("coanymodel@coanymodel-local",(codex/"config.toml").read_text(encoding="utf-8"))
 
     def test_launchers(self):
         with tempfile.TemporaryDirectory() as tmp:

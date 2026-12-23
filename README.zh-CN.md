@@ -1,6 +1,6 @@
 # CoAnyModel 0.3.4
 
-在 Mac 上通过 Codex 插件调用 OpenAI Chat Completions 兼容模型。Codex 负责规划、验证、改文件和运行命令。外部模型处理指定文本，可生成审查意见、测试、补丁或摘要。无需 DSH。插件不会替换 Codex 原生子代理或修改主模型。
+在 Windows、Linux 和 macOS 上通过 Codex 插件调用 OpenAI Chat Completions 兼容模型。Codex 负责规划、验证、改文件和运行命令。外部模型处理指定文本，可生成审查意见、测试、补丁或摘要。无需 DSH。插件不会替换 Codex 原生子代理或修改主模型。
 
 **简体中文** · [English](README.md)　｜　[MITNC-1.0](LICENSE)
 
@@ -8,16 +8,15 @@
 
 ## 快速安装
 
-需要 macOS、Codex CLI、支持本机插件的 Codex 客户端和 Python 3.9 或更新版本的 /usr/bin/python3。
+准备 Codex CLI、支持本机插件的客户端和 Python 3.9 或更新版本。[下载 ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip) 并解压，或用 Git 克隆仓库。在项目目录运行对应命令。
 
-```sh
-git clone https://github.com/AkaseToshiyuki/CoAnyModel.git
-cd CoAnyModel
-bash Install.command
-bash Console.command
-```
+| 系统 | 安装或升级 | 打开模型控制台 |
+| --- | --- | --- |
+| Windows（PowerShell） | `.\Install.cmd` | `.\Console.cmd` |
+| Linux | `sh install.sh` | `sh console.sh` |
+| macOS | `bash Install.command` | `bash Console.command` |
 
-也可以[下载 ZIP](https://github.com/AkaseToshiyuki/CoAnyModel/archive/refs/heads/main.zip)，解压到固定目录并在该目录执行后两行命令。安装器会注册本地插件市场，安装插件，并将三个外发工具的审批模式设为 prompt。保留安装目录。升级时在该目录运行 `git pull --ff-only`，再执行安装脚本。
+安装器会注册本地插件市场，将三个外发工具的审批模式设为 `prompt`。macOS 请保留安装目录。Windows 和 Linux 会将插件复制到当前用户的本地数据目录。Linux 无图形桌面时，在终端运行控制台并在同一台机器上打开临时回环地址。使用 Git 升级时先运行 `git pull --ff-only`，再执行安装命令。
 
 ## 检测与调节模型
 
@@ -29,12 +28,12 @@ bash Console.command
 
 ## 打开设置
 
-- 在桌面端的插件目录里确认 CoAnyModel 已启用。插件声明了全局侧边栏与对话侧面板两个入口。可直接运行「在 Codex 中打开.command」。客户端未刷新时，先保存工作并重新启动应用。是否显示固定入口受客户端与工作区控制。
+- 在桌面端的插件目录里确认 CoAnyModel 已启用。插件声明了全局侧边栏与对话侧面板两个入口。macOS 可直接运行「在 Codex 中打开.command」。客户端未刷新时，先保存工作并重新启动应用。是否显示固定入口受客户端与工作区控制。
 - 应用内可调整模式、角色、分工与上限，预演并查看调用记录。点击「管理模型与密钥」会打开本机浏览器。首次添加时直接显示表单，打开状态显示在按钮下方。密钥只在本机页面输入，返回应用后自动同步。
-- 也可直接双击「控制台.command」，或新建本地对话说「打开 CoAnyModel 设置」。独立控制台无需 Hook。为保留已有配置，沿用旧版 ~/.config/codex-model-workers/ 数据目录。
+- 也可运行上表中的控制台命令，或新建本地对话说「打开 CoAnyModel 设置」。独立控制台无需 Hook。为保留已有配置，沿用旧版 ~/.config/codex-model-workers/ 数据目录。
 - 入口遵循 [OpenAI Plugin Extensions](https://developers.openai.com/plugins/build/extensions) 及 [Global Entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint) 规范。侧边栏使用本地 MCP Apps 资源，不需要外部模型或模型密钥。
 
-若侧边栏无法显示，保存工作后按 ⌘Q 完全退出并重开桌面应用，或双击 Console.command 直接进入本机控制台。控制台空闲 15 分钟后关闭。终端用户也可以通过 Configure.command 配置模型。
+若侧边栏无法显示，保存工作后完全退出并重开桌面应用，或通过上表命令 直接进入本机控制台。控制台空闲 15 分钟后关闭。终端用户也可以通过 configure.py 配置模型。
 
 卸载时执行 `codex plugin remove coanymodel@coanymodel-local` 和 `codex plugin marketplace remove coanymodel-local`。本机配置和密钥会保留。
 
@@ -65,7 +64,7 @@ bash Console.command
 
 ## 配置
 
-配置在 ~/.config/codex-model-workers/models.json，权限为 0600。配置助手将密钥保存在同目录 keys/ 下的专用文件，权限为 0600，是明文文件，当前用户和以其权限运行的程序可以读取。可手动改用 key_env 指定环境变量名，移除 key_file 并确保启动 MCP 服务时继承了该变量。不要在配置中直接填密钥。模型别名和 URL 必须在本机配置，工具参数不接受任意 API 地址。
+配置位于用户主目录的 `.config/codex-model-workers/models.json`，密钥单独存放在同目录的 `keys/` 下。Windows 使用当前用户的 DPAPI 加密新密钥，并限制文件访问权限。旧版 Windows 明文密钥请重新输入以加密保存。macOS 和 Linux 下使用权限为 0600 的明文文件。可手动改用 key_env 指定环境变量名，移除 key_file 并确保启动 MCP 服务时继承了该变量。不要在配置中直接填密钥。模型别名和 URL 必须在本机配置，工具参数不接受任意 API 地址。
 
 ```json
 {
@@ -102,11 +101,12 @@ bash Console.command
 
 ## 验证与参考
 
-在 macOS 本地以 Codex CLI 0.180.0-alpha.5 进行了隔离安装。下列两套测试各通过 19 项，覆盖清单、并行、追问隔离、重定向和限流、取消和超时、输入权限、结果截断、按模型隔离的文件、分页与单次分析、模式与分工冲突、用量上限、Hook 隐私和 MCP 应用入口。推理使用回环模拟服务。未实测真实模型、计费、模型质量或额度节省。带 --codex 的测试使用临时 HOME 与 CODEX_HOME 并启动本机 Codex App Server，未提交模型对话。
+三平台测试覆盖安装、密钥保护、并行调用、追问、限额与自动保存。测试使用临时用户目录和回环模拟服务。带 `--codex` 的测试还会启动 Codex App Server。Windows 可以将命令中的 `python3` 换为 `py -3`。
 
 ```sh
-/usr/bin/python3 -B tests/test_workers.py
-/usr/bin/python3 -B tests/test_workers.py --codex
+python3 -B tests/test_platform.py
+python3 -B tests/test_workers.py
+python3 -B tests/test_workers.py --codex
 ```
 
 参考 [OpenAI 插件打包规范](https://developers.openai.com/plugins/build/plugins)、[本地 stdio 服务](https://developers.openai.com/plugins/deploy/desktop-only)、[子代理配置](https://learn.chatgpt.com/docs/agent-configuration/subagents) 和 [Chat Completions 接口](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create/)。本插件使用官方保留的兼容目录 .codex-plugin/plugin.json、.mcp.json 与 skills/，通过 .agents/plugins/marketplace.json 在本机分发，未提交公共目录。

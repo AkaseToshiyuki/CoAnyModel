@@ -132,6 +132,8 @@ def _action(d):
     worker.validate(doc)
     if op=="preview":
         return worker.plan(models,routes,policy,d["step"])
+    if policy["daily_limit"] is None:
+        doc["policy"]={k:v for k,v in policy.items() if k!="daily_limit"}
     raw=json.dumps(doc,ensure_ascii=False,indent=2)
     check(len(raw.encode())<131072,"配置过大")
     if op=="model":
