@@ -1,5 +1,6 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'不限次数':'Unlimited',
 '自动保存':'Autosave','已自动保存':'Saved','正在保存…':'Saving…','请检查设置':'Check settings',
 '未保存，请检查设置':'Unsaved. Check settings.','已同步':'Synced','同步失败':'Sync failed',
 '设置冲突，已加载最新值':'Conflict. Latest settings loaded.','请选择模型':'Choose a model',
@@ -55,8 +56,8 @@ const en={
 '本次操作未完成':'Action failed','未收到设置，请刷新或在本机控制台打开':'Refresh or open the local console.',
 '正在打开本机浏览器…':'Opening the local editor in your browser…',
 '浏览器已打开模型设置，更改将自动同步。':'Model settings opened in your browser. Changes sync automatically.',
-'未收到浏览器确认。请检查浏览器，或运行 Console.command。':'No response from the browser yet. Check your tabs or run Console.command.',
-'无法打开浏览器。请运行 Console.command。':'Could not open the browser. Run Console.command.',
+'未收到浏览器确认。请检查浏览器，或运行 console.py。':'No response from the browser yet. Check your tabs or run console.py.',
+'无法打开浏览器。请运行 console.py。':'Could not open the browser. Run console.py.',
 '已同步模型设置':'Model settings updated',
 '设置已在其他窗口更改':'Settings changed in another window.','地址已变更，请重新添加模型':'Add a new model for a different URL.',
 '别名已存在':'Alias already exists','密钥长度超限':'API key too long','密钥格式不正确':'Invalid API key',

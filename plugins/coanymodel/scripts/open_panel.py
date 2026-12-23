@@ -5,8 +5,10 @@ import secrets
 import subprocess
 import sys
 import time
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+import platform_io as platform
 
-WAIT_DIR=Path.home()/"Library"/"Caches"/"CoAnyModel"/"opens"
+WAIT_DIR=(Path.home()/"Library"/"Caches" if sys.platform=="darwin" else Path.home()/".cache")/"CoAnyModel"/"opens"
 URL="codex://plugins/coanymodel@coanymodel-local/app/dashboard"
 
 
@@ -48,6 +50,6 @@ def launch(open_url,seconds=12):
 if __name__=="__main__":
     os.umask(0o077)
     print("正在打开 CoAnyModel。若 12 秒内没有收到面板响应，将打开本机控制台。",flush=True)
-    if not launch(lambda url:subprocess.run(["/usr/bin/open",url]).returncode==0):
+    if not launch(platform.launch):
         print("没有收到侧边栏面板的响应。将打开本机设置。保存工作后可按 ⌘Q 完全退出并重开桌面应用。",flush=True)
         os.execv(sys.executable,[sys.executable,"-I","-B",str(Path(__file__).with_name("console_local.py"))])

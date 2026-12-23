@@ -2,12 +2,12 @@
 import json
 import subprocess
 import sys
-import signal
+import threading
 
-signal.alarm(35)
+
 name = "coanymodel@coanymodel-local"
 calls = ["worker_analyze","worker_spawn","worker_followup"]
-proc = subprocess.Popen([sys.argv[1],"app-server"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+proc = subprocess.Popen([sys.argv[1],"app-server"],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True,encoding="utf-8")
 
 
 def rpc(method, params, i):
@@ -30,6 +30,9 @@ def settings(i):
     return cfg.get("plugins",{}).get(name,{}).get("mcp_servers",{}).get("coanymodel",{}).get("tools",{})
 
 
+timer=threading.Timer(35,proc.kill)
+timer.daemon=True
+timer.start()
 try:
     rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.4"}},1)
     rpc("initialized",{},0)
@@ -44,5 +47,6 @@ try:
         raise RuntimeError("Approval settings could not be verified")
     print("已核对 3 个外发工具的审批设置。未修改全局审批人。")
 finally:
+    timer.cancel()
     proc.terminate()
     proc.wait(timeout=8)

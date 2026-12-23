@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import runpy
 import sys
-import tempfile
 
 core = runpy.run_path(str(Path(__file__).parent / "plugins/coanymodel/scripts/server.py"))
 root = core["ROOT"]
@@ -19,11 +18,7 @@ sites = {
 }
 
 
-def save(target, text):
-    target.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-    with tempfile.NamedTemporaryFile(mode="w",dir=target.parent,delete=False) as f:
-        f.write(text+"\n")
-    os.replace(f.name,target)
+save=core["platform"].save
 
 
 def main():

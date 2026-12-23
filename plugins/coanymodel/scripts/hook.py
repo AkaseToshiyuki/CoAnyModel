@@ -22,7 +22,7 @@ def context():
              "call CoAnyModel worker_route before doing the work. Use intent=auto, workload=bulk for batches, "
              "and access=shareable only for public or explicitly authorized inputs, restricted if uncertain. "
              "If routed external, use worker_analyze with that recipient subject to normal approvals. "
-             "Keep trivial unpinned tasks local. " if p["mode"]=="economy" and p["daily_limit"] else "")+
+             "Keep trivial unpinned tasks local. " if p["mode"]=="economy" and p["daily_limit"]!=0 else "")+
             "Only authorized material may leave. Respect opt-outs. Report blocked fixed stages, never silently reroute.")
 
 if __name__=="__main__":

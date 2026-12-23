@@ -1,6 +1,5 @@
 """Short-lived, loopback-only editor for CoAnyModel."""
 import http.server
-import fcntl
 import json
 import os
 from pathlib import Path
@@ -8,8 +7,6 @@ import secrets
 import sys
 import threading
 import time
-import webbrowser
-import subprocess
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE))
@@ -17,15 +14,8 @@ import server as worker
 import catalog
 import routing as rt
 from routing import check,Problem
-import tempfile
-
-
-def save(path,data):
-    path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-    check(not path.parent.is_symlink(),"配置目录不能使用符号链接")
-    with tempfile.NamedTemporaryFile(mode="w",dir=path.parent,delete=False) as f:
-        f.write(data+"\n")
-    os.replace(f.name,path)
+import platform_io as platform
+from platform_io import save
 
 
 def revision():
@@ -53,19 +43,19 @@ def snapshot():
 
 
 def local_page():
-    html=(HERE/"console.html").read_text()
-    html=html.replace("/* autosync */",(HERE/"sync.js").read_text())
-    return html.replace("/* transport */",(HERE/"editor.js").read_text()).replace("/* locale */",(HERE/"locale.js").read_text())
+    html=(HERE/"console.html").read_text(encoding="utf-8")
+    html=html.replace("/* autosync */",(HERE/"sync.js").read_text(encoding="utf-8"))
+    return html.replace("/* transport */",(HERE/"editor.js").read_text(encoding="utf-8")).replace("/* locale */",(HERE/"locale.js").read_text(encoding="utf-8"))
 
 
 def action(d):
     # Serialize the revision check and replacement across sidebar and browser processes.
     if d.get("op")=="discover":
         return _action(d)
-    rt.ROOT.mkdir(mode=0o700,parents=True,exist_ok=True)
-    fd=os.open(rt.ROOT/"settings.lock",os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-    with os.fdopen(fd,"rb") as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
+    if not rt.ROOT.exists():
+        platform.private_directory(rt.ROOT)
+    with platform.open_file(rt.ROOT/"settings.lock",writable=True) as lock:
+        platform.lock(lock)
         return _action(d)
 
 
@@ -145,10 +135,10 @@ def _action(d):
     raw=json.dumps(doc,ensure_ascii=False,indent=2)
     check(len(raw.encode())<131072,"配置过大")
     if op=="model":
-        check(not (rt.ROOT/"inbox").is_symlink(),"收件目录不能使用符号链接")
+        check(not platform.linked(rt.ROOT/"inbox"),"收件目录不能使用符号链接")
         folder=rt.ROOT/"inbox"/alias
-        check(not folder.is_symlink(),"收件目录不能使用符号链接")
-        folder.mkdir(parents=True,exist_ok=True,mode=0o700)
+        check(not platform.linked(folder),"收件目录不能使用符号链接")
+        platform.private_directory(folder)
     if op=="model" and k:
         save(rt.ROOT/"keys"/m["key_file"],k)
     save(worker.CONFIG,raw)
@@ -238,12 +228,14 @@ if __name__=="__main__":
         srv.manage=sys.argv[1:]==["--manage"]
         if not srv.manage:
             print("CoAnyModel 本机控制台已启动。空闲 15 分钟或按 Ctrl+C 后退出。")
-        if sys.platform=='darwin':
-            subprocess.run(['/usr/bin/open',url],check=True,timeout=6,stdout=subprocess.DEVNULL)
-        elif not webbrowser.open(url,new=2):
-            if srv.manage:
-                raise SystemExit(1)
-            print("请在本机浏览器打开此临时地址，请勿分享",url)
+        try:
+            opened=platform.launch(url)
+        except (OSError,RuntimeError):
+            opened=False
+        if not opened:
+            if srv.manage or not sys.stdout.isatty():
+                raise SystemExit("No desktop browser. Run console.py in a local terminal.")
+            print("Local editor / 本机设置",url)
         try:
             while not srv.stop and time.monotonic()-srv.last<900:
                 srv.handle_request()

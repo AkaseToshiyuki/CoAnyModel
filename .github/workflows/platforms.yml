@@ -1,0 +1,34 @@
+name: Platform checks
+on:
+  push:
+    branches: ['test/cross-platform-0.3.4']
+    paths:
+      - 'plugins/**'
+      - 'tests/**'
+      - 'install*.py'
+      - '.github/workflows/platforms.yml'
+permissions:
+  contents: read
+jobs:
+  integration:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install -g @openai/codex
+      - run: codex --version
+      - run: python -B tests/test_workers.py
+      - run: python -B tests/test_workers.py --codex
+      - run: python -B tests/test_platform.py

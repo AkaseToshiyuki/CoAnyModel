@@ -67,8 +67,8 @@ function bindControls(){
       const result=await post('open');
 
       if(result.state==='ready')message('浏览器已打开模型设置，更改将自动同步。');
-      else message('未收到浏览器确认。请检查浏览器，或运行 Console.command。',true);
-    }catch(e){message(e.message||'无法打开浏览器。请运行 Console.command。',true)}
+      else message('未收到浏览器确认。请检查浏览器，或运行 console.py。',true);
+    }catch(e){message(e.message||'无法打开浏览器。请运行 console.py。',true)}
     finally{buttons.forEach(x=>x.disabled=false)}
   });
 }

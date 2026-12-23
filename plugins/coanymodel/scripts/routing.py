@@ -1,6 +1,6 @@
 """Offline routing and a cross-process daily limit. No prompt or result is logged."""
 import datetime
-import fcntl
+import platform_io as platform
 import os
 from pathlib import Path
 import sqlite3
@@ -23,7 +23,7 @@ STAGES = {
     "final": ("结论与交付","analyst")
 }
 DEFAULT_RULES = {s:("codex" if s in ("plan","verify","final") else "auto") for s in STAGES}
-DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=30, threshold=4000, parallel=4)
+DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4)
 LEVELS = ("small","standard","bulk","complex")
 ACCESS = ("restricted","staged","shareable")
 
@@ -47,7 +47,9 @@ def policy(doc, models):
           (r.startswith("external:") and r[9:] in models)) for r in rules.values()),
           "Unknown or unavailable rule target. Check the model alias.")
     p["rules"] = {**DEFAULT_RULES,**rules}
-    for k,a,b in (("daily_limit",0,10000),("threshold",100,120000),("parallel",1,32)):
+    limit=p["daily_limit"]
+    check(limit is None or type(limit) is int and 0<=limit<=9007199254740991,"Invalid daily_limit")
+    for k,a,b in (("threshold",100,120000),("parallel",1,32)):
         check(type(p[k]) is int and a<=p[k]<=b,"Invalid "+k)
     return p
 
@@ -112,30 +114,28 @@ def today():
 def claim_slot(alias, total, per_model):
     """Count held slots under one admission lock. Closing or exiting releases a slot."""
     folder = ROOT/"slots"
-    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
-    check(not folder.is_symlink(), "Invalid slots directory")
+    platform.private_directory(folder)
+    check(not platform.linked(folder), "Invalid slots directory")
     def opened(name):
-        fd = os.open(folder/name, os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW,0o600)
-        return os.fdopen(fd,"r+b")
+        return platform.open_file(folder/name,writable=True)
     with opened("gate") as gate:
-        fcntl.flock(gate,fcntl.LOCK_EX)
+        platform.lock(gate)
         active = same = 0
         free = None
         for path in folder.glob("*.slot"):
             with opened(path.name) as f:
                 try:
-                    fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    platform.lock(f,False)
                     free = path.name
                 except BlockingIOError:
                     active += 1
-                    same += f.read(49)==alias.encode()
+                    same += f.read(49).rstrip()==alias.encode()
         check(active<total, "Concurrency limit reached")
         check(same<per_model, "Model concurrency limit reached")
         slot = opened(free or str(active)+".slot")
         try:
-            fcntl.flock(slot,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            slot.truncate(0)
-            slot.write(alias.encode())
+            platform.lock(slot,False)
+            slot.write(alias.encode().ljust(48))
             slot.flush()
             return slot
         except Exception:
@@ -144,17 +144,19 @@ def claim_slot(alias, total, per_model):
 
 
 def reserve(alias,stage,chars,limit):
-    ROOT.mkdir(parents=True,exist_ok=True,mode=0o700)
-    check(not DB.is_symlink(),"Invalid activity file")
+    platform.private_directory(ROOT)
+    check(not platform.linked(DB),"Invalid activity file")
     with closing(sqlite3.connect(str(DB),timeout=4)) as db:
-        os.chmod(DB,0o600)
+        if not platform.WINDOWS:
+            os.chmod(DB,0o600)
         db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS calls(
             day TEXT, alias TEXT, stage TEXT, started REAL, chars INTEGER,
             status TEXT, elapsed_ms INTEGER, tokens INTEGER, answer_chars INTEGER)""")
         day = today()
-        n = db.execute("SELECT count(*) FROM calls WHERE day=?",(day,)).fetchone()[0]
-        check(n<limit,"Daily external call limit reached")
+        if limit is not None:
+            n = db.execute("SELECT count(*) FROM calls WHERE day=?",(day,)).fetchone()[0]
+            check(n<limit,"Daily external call limit reached")
         db.execute("DELETE FROM calls WHERE day < date(?, '-30 day')",(day,))
         cur = db.execute("INSERT INTO calls VALUES(?,?,?,?,?,'started',NULL,NULL,NULL)",
                          (day,alias,stage,time.time(),chars))
@@ -180,7 +182,7 @@ def usage(days=1):
     out = dict(days=days, calls=0, completed=0, reported_tokens=0, without_usage=0, breakdown=[])
     if not DB.exists():
         return out
-    check(not DB.is_symlink(),"Invalid activity file")
+    check(not platform.linked(DB),"Invalid activity file")
     with closing(sqlite3.connect(DB.as_uri()+"?mode=ro",uri=True,timeout=4)) as db:
         db.row_factory = sqlite3.Row
         sql = """SELECT alias,stage,count(*) calls, sum(status='completed') completed,

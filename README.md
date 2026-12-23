@@ -30,7 +30,7 @@ Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your 
 
 **Reasoning effort** defaults to the provider setting and adds no extra parameter. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
 
-**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess requests return a busy error before dispatch. The daily cap defaults to 30 calls. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
+**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess requests return a busy error before dispatch. Leave the daily cap empty for unlimited calls (the default). Set a positive number to enforce a cap. Clear an existing cap to remove it. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
 
 The sidebar syncs settings on focus and checks for changes every six seconds while visible. If two windows update the same field concurrently, the first write wins and the other window shows a conflict.
 

@@ -4,6 +4,7 @@ import http.server
 import json
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,7 +81,7 @@ class Integration(unittest.TestCase):
         home = Path(cls.tmp.name)
         ch = home / ".codex"
         ch.mkdir()
-        env = dict(os.environ,HOME=str(home),CODEX_HOME=str(ch))
+        env = dict(os.environ,HOME=str(home),USERPROFILE=str(home),CODEX_HOME=str(ch),PYTHONUTF8="1")
         cls.http = http.server.ThreadingHTTPServer(("127.0.0.1",0),Mock)
         cls.http.received = []
         cls.http.paths = []
@@ -88,7 +89,8 @@ class Integration(unittest.TestCase):
         threading.Thread(target=cls.http.serve_forever,daemon=True).start()
         url = "http://127.0.0.1:%d/v1" % cls.http.server_port
         cfg = home / ".config/codex-model-workers"
-        (cfg / "keys").mkdir(parents=True)
+        routing.platform.private_directory(cfg)
+        routing.platform.private_directory(cfg/"keys")
         secret = cfg / "keys/demo"
         secret.write_text(SECRET)
         secret.chmod(0o600)
@@ -100,10 +102,12 @@ class Integration(unittest.TestCase):
         cls.path.write_text(json.dumps(dict(models=models,routes={"reviewer":"a","tester":"b"})))
         cls.path.chmod(0o600)
         if CODEX:
-            for args in (["marketplace","add",str(BASE)],["add","coanymodel@coanymodel-local"]):
-                subprocess.run(["codex","plugin",*args],cwd=home,env=env,check=True,
+            stage=home/"test marketplace"
+            subprocess.run([sys.executable,"-I","-B",str(BASE/"install.py"),"--stage",str(stage)],env=env,cwd=home,check=True)
+            for args in (["marketplace","add",str(stage)],["add","coanymodel@coanymodel-local"]):
+                subprocess.run([shutil.which("codex"),"plugin",*args],cwd=home,env=env,check=True,
                                stdout=subprocess.DEVNULL,timeout=15)
-            cmd = ["codex","app-server"]
+            cmd = [shutil.which("codex"),"app-server"]
         else:
             cmd = [sys.executable,"-I","-B",str(SERVER)]
         cls.proc = subprocess.Popen(cmd,cwd=home,env=env,stdout=subprocess.PIPE,
@@ -128,7 +132,7 @@ class Integration(unittest.TestCase):
             entries=cls.rpc("tools/list",{})["tools"]
             assert len(entries)==14
             cls.entry=next(t for t in entries if t["name"]=="dashboard")
-        assert cls.tool("models")["config"] == str(cls.path), "Expected isolated HOME"
+        assert Path(cls.tool("models")["config"]).resolve() == cls.path.resolve(), "Expected isolated HOME"
 
     @classmethod
     def rpc(cls,method,params,notify=False):
@@ -226,11 +230,17 @@ class Integration(unittest.TestCase):
         self.tool("spawn",alias="a",task="x",base_url="http://example.com",fail=True)
         self.tool("spawn",role="coder",task="x",fail=True)
         self.tool("wait",ids=["unknown"],fail=True)
-        self.path.chmod(0o644)
+        if os.name=="nt":
+            subprocess.run(["icacls",str(self.path),"/grant","*S-1-1-0:R"],check=True)
+        else:
+            self.path.chmod(0o644)
         try:
             self.tool("models",fail=True)
         finally:
-            self.path.chmod(0o600)
+            if os.name=="nt":
+                subprocess.run(["icacls",str(self.path),"/remove:g","*S-1-1-0"],check=True)
+            else:
+                self.path.chmod(0o600)
 
     def test_06_truncation(self):
         i = self.tool("spawn",task="limit",alias="b")["id"]
@@ -240,9 +250,13 @@ class Integration(unittest.TestCase):
         folder = self.path.parent/"inbox"/"a"
         folder.mkdir(parents=True)
         (folder/"x.log").write_text("a"*4800+"tail_marker")
-        (folder/"link.txt").symlink_to(folder/"x.log")
+        if os.name=="nt":
+            os.link(folder/"x.log",folder/"link.txt")
+        else:
+            (folder/"link.txt").symlink_to(folder/"x.log")
         for alias,filename in [("a","../x.log"),("a","link.txt"),("b","x.log"),("a",".env")]:
             self.tool("spawn",alias=alias,inputs=[filename],task="read",fail=True)
+        (folder/"link.txt").unlink()
         i = self.tool("spawn",alias="a",task="read",inputs=["x.log"])["id"]
         page = self.done(i)
         self.assertEqual(page["next_offset"],1600)
@@ -311,7 +325,7 @@ class Integration(unittest.TestCase):
         script=SERVER.parent/"hook.py"
         def run():
             return subprocess.check_output([sys.executable,"-I","-B",str(script)],
-                env=dict(os.environ,HOME=self.tmp.name),input=b'{"prompt":"SECRET_CANARY"}').decode()
+                env=dict(os.environ,HOME=self.tmp.name,USERPROFILE=self.tmp.name),input=b'{"prompt":"SECRET_CANARY"}').decode()
         self.set_policy()
         self.assertEqual(json.loads(run()),{})
         self.set_policy(mode="economy",rules={"tests":"external:b"})
@@ -493,6 +507,25 @@ class Integration(unittest.TestCase):
         finally:
             self.path.write_text(orig)
 
+    def test_20_unlimited_daily_calls(self):
+        self.set_policy(mode="economy")
+        self.assertIsNone(self.tool("models")["policy"]["daily_limit"])
+        orig=routing.ROOT,routing.DB
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                routing.ROOT=Path(tmp)
+                routing.DB=Path(tmp)/"limit.sqlite3"
+                for i in range(33):
+                    routing.reserve("a","logs",4,None)
+                self.assertEqual(routing.usage()["calls"],33)
+                for limit in (30,0):
+                    with self.assertRaises(routing.Problem):
+                        routing.reserve("a","logs",4,limit)
+                routing.reserve("a","logs",4,34)
+        finally:
+            routing.ROOT,routing.DB=orig
+            self.set_policy()
+
 if __name__=="__main__":
-    signal.alarm(60)
+    if hasattr(signal,"alarm"):signal.alarm(100)
     unittest.main(verbosity=2)

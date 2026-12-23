@@ -3,7 +3,7 @@ import base64
 import os
 from pathlib import Path
 import subprocess
-import select
+import platform_io as platform
 import sys
 import time
 import threading
@@ -30,13 +30,20 @@ def launch_editor(timeout=7):
     if last_editor and last_editor.poll() is None and time.monotonic()-last_launch<10:
         return "ready"
     proc=subprocess.Popen([sys.executable,"-I","-B",str(HERE/"console_local.py"),"--manage"],
-        env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(Path.home())},
+        env=platform.child_env(desktop=True),
         cwd=HERE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,start_new_session=True)
-    with proc.stdout as pipe:
-        if not select.select([pipe],[],[],timeout)[0]:
-            return "unconfirmed"
-        rt.check(pipe.read(1)==b"1","无法打开浏览器。请运行 Console.command。")
+        stderr=subprocess.DEVNULL,start_new_session=not platform.WINDOWS,
+        creationflags=subprocess.CREATE_NO_WINDOW if platform.WINDOWS else 0)
+    result=[]
+    def read_ack():
+        with proc.stdout as pipe:
+            result.append(pipe.read(1))
+    waiter=threading.Thread(target=read_ack,daemon=True)
+    waiter.start()
+    waiter.join(timeout)
+    if waiter.is_alive():
+        return "unconfirmed"
+    rt.check(result==[b"1"],"无法打开浏览器。请运行 console.py。")
     last_editor=proc
     last_launch=time.monotonic()
     return "ready"
@@ -71,13 +78,13 @@ SAVE_SCHEMA["required"]=[]
 
 
 def resource():
-    html=(HERE/"console.html").read_text()
+    html=(HERE/"console.html").read_text(encoding="utf-8")
     before,local=html.split("<!-- local -->")
     _,after=local.split("<!-- /local -->")
-    html=(before+after).replace("/* transport */",(HERE/"bridge.js").read_text())
+    html=(before+after).replace("/* transport */",(HERE/"bridge.js").read_text(encoding="utf-8"))
     html=html.replace("＋ 添加模型","管理模型与密钥 ↗").replace('<button id="exit">关闭服务</button>',"")
-    html=html.replace("/* autosync */",(HERE/"sync.js").read_text())
-    html=html.replace("/* locale */",(HERE/"locale.js").read_text())
+    html=html.replace("/* autosync */",(HERE/"sync.js").read_text(encoding="utf-8"))
+    html=html.replace("/* locale */",(HERE/"locale.js").read_text(encoding="utf-8"))
     return {**RESOURCE,"text":html,"_meta":{"ui":{"prefersBorder":False,
             "csp":{"connectDomains":[],"resourceDomains":[]}}}}
 
@@ -97,7 +104,7 @@ def call(name,args):
             if name=="coanymodel_setup":
                 state=launch_editor()
                 summary=("浏览器已打开模型设置，更改将自动同步。" if state=="ready" else
-                         "未收到浏览器确认。请检查浏览器，或运行 Console.command。")
+                         "未收到浏览器确认。请检查浏览器，或运行 console.py。")
                 return {"content":[{"type":"text","text":summary}],"structuredContent":{"state":state}}
             op={"dashboard":"read","coanymodel_save":"policy","coanymodel_preview":"preview"}[name]
             if op=="preview":
