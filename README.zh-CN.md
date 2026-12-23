@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.2
+# CoAnyModel 0.3.3
 
 在 Mac 上通过 Codex 插件调用 OpenAI Chat Completions 兼容模型。Codex 负责规划、验证、改文件和运行命令。外部模型处理指定文本，可生成审查意见、测试、补丁或摘要。无需 DSH。插件不会替换 Codex 原生子代理或修改主模型。
 
@@ -30,7 +30,7 @@ bash Console.command
 ## 打开设置
 
 - 在桌面端的插件目录里确认 CoAnyModel 已启用。插件声明了全局侧边栏与对话侧面板两个入口。可直接运行「在 Codex 中打开.command」。客户端未刷新时，先保存工作并重新启动应用。是否显示固定入口受客户端与工作区控制。
-- 应用内可调整模式、角色、分工与上限，预演并查看调用记录。点击「管理模型与密钥」会打开本机浏览器。密钥只在本机页面输入，配置完成后回到应用点「刷新」。
+- 应用内可调整模式、角色、分工与上限，预演并查看调用记录。点击「管理模型与密钥」会打开本机浏览器。首次添加时直接显示表单，打开状态显示在按钮下方。密钥只在本机页面输入，配置完成后回到应用点「刷新」。
 - 也可直接双击「控制台.command」，或新建本地对话说「打开 CoAnyModel 设置」。独立控制台无需 Hook。为保留已有配置，沿用旧版 ~/.config/codex-model-workers/ 数据目录。
 - 入口遵循 [OpenAI Plugin Extensions](https://developers.openai.com/plugins/build/extensions) 及 [Global Entrypoint](https://github.com/openai/mcp-extensions/blob/main/docs/spec.md#global-entrypoint) 规范。侧边栏使用本地 MCP Apps 资源，不需要外部模型或模型密钥。
 
@@ -102,7 +102,7 @@ bash Console.command
 
 ## 验证与参考
 
-在 macOS 本地以 Codex CLI 0.180.0-alpha.5 进行了隔离安装。下列两套测试各通过 17 项，覆盖清单、并行、追问隔离、重定向和限流、取消和超时、输入权限、结果截断、按模型隔离的文件、分页与单次分析、模式与分工冲突、用量上限、Hook 隐私和 MCP 应用入口。推理使用回环模拟服务。未实测真实模型、计费、模型质量或额度节省。带 --codex 的测试使用临时 HOME 与 CODEX_HOME 并启动本机 Codex App Server，未提交模型对话。
+在 macOS 本地以 Codex CLI 0.180.0-alpha.5 进行了隔离安装。下列两套测试各通过 18 项，覆盖清单、并行、追问隔离、重定向和限流、取消和超时、输入权限、结果截断、按模型隔离的文件、分页与单次分析、模式与分工冲突、用量上限、Hook 隐私和 MCP 应用入口。推理使用回环模拟服务。未实测真实模型、计费、模型质量或额度节省。带 --codex 的测试使用临时 HOME 与 CODEX_HOME 并启动本机 Codex App Server，未提交模型对话。
 
 ```sh
 /usr/bin/python3 -B tests/test_workers.py

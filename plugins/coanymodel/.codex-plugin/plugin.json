@@ -1,6 +1,6 @@
 {
   "name": "coanymodel",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Use independent OpenAI-compatible API workers for scoped tasks in Codex.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

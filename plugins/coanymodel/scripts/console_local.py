@@ -178,7 +178,16 @@ class Local(http.server.BaseHTTPRequestHandler):
             n=int(self.headers["Content-Length"])
             check(0<n<=131072,"请求长度不正确")
             d=json.loads(self.rfile.read(n))
-            if d.get("op")=="exit":
+            if d.get("op")=="ready":
+                with self.server.lock:
+                    if self.server.manage and not self.server.confirmed:
+                        self.server.confirmed=True
+                        try:
+                            os.write(sys.stdout.fileno(),b"1")
+                        except OSError:
+                            pass  # The browser can finish loading after the panel timeout.
+                out={}
+            elif d.get("op")=="exit":
                 self.server.stop=True
                 out={}
             elif d.get("op")=="discover":
@@ -186,6 +195,8 @@ class Local(http.server.BaseHTTPRequestHandler):
             else:
                 with self.server.lock:
                     out=action(d)
+                    if self.server.manage and d.get("op")=="read":
+                        out["manage"]=True
             self.send(200,json.dumps(out).encode())
         except Problem as exc:
             self.send(400,json.dumps({"error":str(exc)}).encode())
@@ -201,6 +212,8 @@ def create():
     srv.timeout=0.5
     srv.last=time.monotonic()
     srv.stop=False
+    srv.manage=False
+    srv.confirmed=False
     return srv
 
 
@@ -208,10 +221,14 @@ if __name__=="__main__":
     os.umask(0o077)
     with create() as srv:
         url="http://"+srv.host+"/#"+srv.ticket
-        print("CoAnyModel 本机控制台已启动。空闲 15 分钟或按 Ctrl+C 后退出。")
+        srv.manage=sys.argv[1:]==["--manage"]
+        if not srv.manage:
+            print("CoAnyModel 本机控制台已启动。空闲 15 分钟或按 Ctrl+C 后退出。")
         if sys.platform=='darwin':
-            subprocess.run(['/usr/bin/open',url],check=True)
+            subprocess.run(['/usr/bin/open',url],check=True,timeout=6,stdout=subprocess.DEVNULL)
         elif not webbrowser.open(url,new=2):
+            if srv.manage:
+                raise SystemExit(1)
             print("请在本机浏览器打开此临时地址，请勿分享",url)
         try:
             while not srv.stop and time.monotonic()-srv.last<900:

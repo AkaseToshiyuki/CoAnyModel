@@ -3,6 +3,7 @@ import base64
 import os
 from pathlib import Path
 import subprocess
+import select
 import sys
 import time
 import threading
@@ -10,7 +11,7 @@ import routing as rt
 import open_panel
 
 HERE=Path(__file__).resolve().parent
-URI="ui://coanymodel/console-v032.html"
+URI="ui://coanymodel/console-v033.html"
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
       base64.b64encode((HERE.parent/"assets/icon.svg").read_bytes()).decode()}
@@ -20,6 +21,25 @@ META={"ui":{"visibility":["app"]}}
 FORM={"revision":{"type":"string"},"routes":{"type":"object"},"policy":{"type":"object"}}
 LOCK=threading.Lock()
 last_launch=0
+last_editor=None
+
+
+def launch_editor(timeout=7):
+    """Wait for a browser-side acknowledgement without sharing the editor URL."""
+    global last_launch,last_editor
+    if last_editor and last_editor.poll() is None and time.monotonic()-last_launch<10:
+        return "ready"
+    proc=subprocess.Popen([sys.executable,"-I","-B",str(HERE/"console_local.py"),"--manage"],
+        env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(Path.home())},
+        cwd=HERE,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,start_new_session=True)
+    with proc.stdout as pipe:
+        if not select.select([pipe],[],[],timeout)[0]:
+            return "unconfirmed"
+        rt.check(pipe.read(1)==b"1","无法打开浏览器。请运行 Console.command。")
+    last_editor=proc
+    last_launch=time.monotonic()
+    return "ready"
 
 
 def definition(name,title,desc,props,meta,read=True):
@@ -62,7 +82,6 @@ def resource():
 
 
 def call(name,args):
-    global last_launch
     import console_local as local
     try:
         schema=INDEX[name]["inputSchema"]
@@ -75,13 +94,10 @@ def call(name,args):
                     return {"content":[{"type":"text","text":"CoAnyModel"}],"structuredContent":result}
                 rt.check(set(FORM)<=set(args) and "language" not in args,"Invalid settings")
             if name=="coanymodel_setup":
-                if time.monotonic()-last_launch>2 or not last_launch:
-                    subprocess.Popen([sys.executable,"-I","-B",str(HERE/"console_local.py")],
-                        env={"PATH":"/usr/bin:/bin:/usr/sbin:/sbin","HOME":str(Path.home())},
-                        cwd=HERE,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,start_new_session=True)
-                    last_launch=time.monotonic()
-                return {"content":[{"type":"text","text":"已请求在本机浏览器打开 CoAnyModel 控制台。"}]}
+                state=launch_editor()
+                summary=("浏览器已打开模型设置。保存后请刷新。" if state=="ready" else
+                         "未收到浏览器确认。请检查浏览器，或运行 Console.command。")
+                return {"content":[{"type":"text","text":summary}],"structuredContent":{"state":state}}
             op={"dashboard":"read","coanymodel_save":"policy","coanymodel_preview":"preview"}[name]
             if op=="preview":
                 open_panel.received()

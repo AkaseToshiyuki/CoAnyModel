@@ -24,7 +24,7 @@ window.addEventListener('message',e=>{
   pending.delete(m.id);clearTimeout(h.timer);
   if(m.error)h.reject(Error(m.error.message));else h.resolve(m.result);
 });
-const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.2'},appCapabilities:{},protocolVersion:'2026-01-26'})
+const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.3'},appCapabilities:{},protocolVersion:'2026-01-26'})
   .then(()=>send({method:'ui/notifications/initialized',params:{}}));
 async function post(op,extra={}){
   await ready;
@@ -37,20 +37,56 @@ async function post(op,extra={}){
   const args=op==='language'?extra:(op==='preview'||op==='policy')?{revision:data.revision,...extra}:{};
   const r=await request('tools/call',{name,arguments:args});
   if(r.isError)throw Error(r.content?.[0]?.text||'本次操作未完成');
-  if(op==='open')return {};
+  if(op==='open')return r.structuredContent||{state:'unconfirmed'};
   if(!r.structuredContent)throw Error('未收到设置，请刷新或在本机控制台打开');
   return r.structuredContent;
 }
 
 function localActions() {}
 function bindControls(){
-  document.querySelectorAll('.add').forEach(b=>b.onclick=async()=>{
-    if(dirty)return say('请先保存设置');
-    try{await post('open');say('在浏览器保存后，点右上角刷新')}
-    catch(e){say(e.message)}
+  const buttons=[...document.querySelectorAll('.add')];
+  const labels=buttons.map(b=>{
+    const note=el('p');
+    note.className='launch-status';note.hidden=true;note.setAttribute('role','status');
+    (b.closest('.row')||b).after(note);
+    return note;
   });
-  $('exit').onclick=async()=>{
-    if(dirty)return say('请先保存设置');
-    try{render(await post('read'))}catch(e){say(e.message)}
-  };
+  function message(text,warning=false){
+    for(const note of labels){
+      note.hidden=!text;
+      note.classList.toggle('warn-text',warning);
+      note.textContent=text;
+    }
+  }
+  let watching=false,refreshing=false;
+  async function refresh(manual=false){
+    if(refreshing||(!manual&&!watching))return;
+    if(dirty)return message('请先保存设置',true);
+    refreshing=true;
+    try{
+      const old=data.revision;
+      const fresh=await post('read');
+      if(dirty||data.revision!==old)return;
+      if(manual||fresh.revision!==old){
+        render(fresh);message('');watching=false;
+        if(fresh.revision!==old)say('已同步模型设置');
+      }
+    }catch(e){if(manual)say(e.message)}
+    finally{refreshing=false}
+  }
+  buttons.forEach(b=>b.onclick=async()=>{
+    if(dirty)return message('请先保存设置',true);
+    buttons.forEach(x=>x.disabled=true);
+    message('正在打开本机浏览器…');
+    try{
+      const result=await post('open');
+      watching=true;
+      if(result.state==='ready')message('浏览器已打开模型设置。保存后请刷新。');
+      else message('未收到浏览器确认。请检查浏览器，或运行 Console.command。',true);
+    }catch(e){message(e.message||'无法打开浏览器。请运行 Console.command。',true)}
+    finally{buttons.forEach(x=>x.disabled=false)}
+  });
+  $('exit').onclick=()=>refresh(true);
+  window.addEventListener('focus',()=>refresh());
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 }

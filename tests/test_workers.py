@@ -445,6 +445,28 @@ class Integration(unittest.TestCase):
             self.path.write_text(orig)
 
 
+    def test_18_editor_ack(self):
+        import panel
+        from unittest.mock import patch
+        def child(code):
+            return subprocess.Popen([sys.executable,"-c",code],stdout=subprocess.PIPE)
+        with child("import time;print(1,flush=True);time.sleep(.25)") as ok:
+            with patch.object(panel.subprocess,"Popen",return_value=ok) as start:
+                self.assertEqual(panel.launch_editor(),"ready")
+                self.assertEqual(panel.launch_editor(),"ready")
+                self.assertEqual(start.call_count,1)
+        with child("import time;time.sleep(.1)") as late:
+            with patch.object(panel.subprocess,"Popen",return_value=late):
+                self.assertEqual(panel.launch_editor(.01),"unconfirmed")
+        with child("raise SystemExit(1)") as failed:
+            with patch.object(panel.subprocess,"Popen",return_value=failed):
+                self.assertTrue(panel.call("coanymodel_setup",{})["isError"])
+        html=panel.resource()["text"]
+        self.assertIn("launch-status",html)
+        self.assertNotIn("bottom:22px",html)
+        self.assertNotIn("X-Local",html)
+
+
 if __name__=="__main__":
     signal.alarm(60)
     unittest.main(verbosity=2)

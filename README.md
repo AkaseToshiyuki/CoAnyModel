@@ -1,4 +1,4 @@
-# CoAnyModel 0.3.2
+# CoAnyModel 0.3.3
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
@@ -23,7 +23,7 @@ Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your 
 
 ## Connect a model
 
-1. Choose **Models & roles → Manage models & keys**. In the local editor choose **Add model**.
+1. Choose **Models & roles → Manage models & keys**. The first model form opens automatically in your browser. For additional models, choose **Add model**. Check the status under the button in Codex.
 2. Choose DeepSeek, Qwen, Kimi, OpenRouter, local vLLM or a custom base URL. Include the version path when needed, for example `http://127.0.0.1:8000/v1`. Enter the API key. Unauthenticated loopback endpoints can leave it blank.
 3. The editor requests `GET /models` from that base URL. Select a model or enter its ID manually. It reads the name, context window, output limit and reasoning levels when available. You can fill in missing context lengths or refresh existing entries with **Edit → Detect again**. Discovery sends no inference request.
 4. Save the model. Refresh the sidebar and assign roles. In manual mode the first model is assigned to all four roles.

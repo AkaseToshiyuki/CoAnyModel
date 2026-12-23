@@ -28,7 +28,7 @@ table{width:100%;border-collapse:collapse;text-align:left;margin-top:10px}th,td{
 [hidden]{display:none!important}.tag{padding:3px 9px;font-size:12px;border-radius:8px}.warn{background:#2c3036;color:#c6ced7}.full{grid-column:1/-1}
 .box,dialog{background:var(--layer);border:1px solid var(--line);border-radius:14px;padding:20px}
 html[lang=en] .entry{grid-template-columns:minmax(0,1fr) 158px 136px auto}html[lang=en] label{overflow-wrap:anywhere}html[lang=en] .mode{line-height:1.4}
-#notice{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:#e3efe9;color:#152d23;box-shadow:0 8px 26px #0005;border-radius:10px;padding:11px 22px;z-index:8;width:max-content;max-width:92%}
+#notice{position:fixed;top:14px;left:50%;transform:translateX(-50%);background:#21312d;color:#c7f6e5;border:1px solid #387762;box-shadow:0 8px 26px #0005;border-radius:10px;padding:11px 22px;z-index:8;width:max-content;max-width:92%}
 dialog{width:min(590px,95vw);max-height:94vh;color:inherit;padding:24px}dialog::backdrop{background:#030506b8;backdrop-filter:blur(3px)}
 #err,#detected.error{color:#ffab9d}.actions{justify-content:flex-end;margin-top:18px}code,.entry{overflow-wrap:anywhere}
 .entry{grid-template-columns:minmax(0,1fr) 152px 116px auto;align-items:center;border-top:1px solid var(--line);padding-top:16px;margin-top:16px}
@@ -39,8 +39,12 @@ dialog{width:min(590px,95vw);max-height:94vh;color:inherit;padding:24px}dialog::
 @media(max-width:510px){.box{padding:12px}.row{gap:7px}nav{gap:12px}h1{font-size:19px}#dirty{display:none}#save{margin-left:auto}
 #rules td:last-child,#rules th:last-child{display:none}td select{max-width:48vw}td,th{font-size:12px}select,input{padding:7px}#usage table{table-layout:fixed}.mode{padding:9px}.mode small{font-size:11px}}
 @media(max-width:360px){nav button,button{font-size:12px;padding:6px}nav{gap:6px}header>div{gap:6px}.mark{display:none}.tag{display:none}.two{grid-template-columns:1fr}}
+.launch-status{font-size:13px;color:var(--green);margin-top:10px;overflow-wrap:anywhere}
+.launch-status.warn-text{color:#ffbe88}
+main{padding-bottom:max(110px,env(safe-area-inset-bottom))}
+html{scroll-padding-bottom:110px}
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.2</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.3</span><button type="button" class="push" id="language">English</button><button id="exit">关闭服务</button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty"></small><button id="save" class="primary">保存设置</button></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
@@ -136,5 +140,5 @@ $('save').onclick=async()=>{try{render(await post('policy',settings()));say('设
 $('reset').onclick=()=>{for(let k in data.stages)$('rule_'+k).value=['plan','verify','final'].includes(k)?'codex':'auto';change()};
 $('reload').onclick=async()=>{try{activity(await post('read'))}catch(e){say(e.message)}};
 bindControls();
-post('read').then(render).catch(e=>say(e.message,true))
+post('read').then(d=>{render(d);if(d.manage)openModels()}).catch(e=>say(e.message,true))
 </script></html>

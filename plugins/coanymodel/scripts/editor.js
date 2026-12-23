@@ -162,3 +162,9 @@ function bindControls(){
   };
   window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}};
 }
+
+function openModels(){
+  document.querySelectorAll('nav button')[1].click();
+  if(!data.models.length)openEditor();
+  requestAnimationFrame(()=>post('ready').catch(()=>{}));
+}

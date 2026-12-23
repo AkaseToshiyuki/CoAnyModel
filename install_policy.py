@@ -31,7 +31,7 @@ def settings(i):
 
 
 try:
-    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.2"}},1)
+    rpc("initialize",{"clientInfo":{"name":"coanymodel-installer","version":"0.3.3"}},1)
     rpc("initialized",{},0)
     existing = settings(2)
     path = "plugins."+name+".mcp_servers.coanymodel.tools."
