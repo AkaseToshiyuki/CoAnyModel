@@ -1,5 +1,12 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'独立任务':'Standalone task','只发本次任务与所选文件，不带对话历史。':'Send only this task and the selected files, without chat history.',
+'选择文件（最多 8 个 UTF-8 文本文件）':'Select up to 8 UTF-8 text files','清空文件':'Clear files',
+'请选择最多 8 个不同的 UTF-8 文本文件，合计不超过 480 KB。':'Select up to 8 distinct UTF-8 text files, 480 KB total.',
+'任务和文件内容过长，请缩小范围。':'Shorten the task or use smaller files.',
+'接收模型已变更，请重新选择文件。':'Recipient changed. Select the files again.',
+'请点击发送按钮确认文件。':'Click Send to confirm the files.',
+
 '更高强度':'Intensive','关闭插件':'Disable plugin','已关闭':'Disabled','退出本地控制台':'Exit local console',
 'Codex 与后端并行处理':'Codex and an external model work in parallel',
 '默认每个阶段都独立完成两份分析，由 Codex 对照汇总。此模式会增加用量。':'Both models work independently at each stage. Codex compares the results and synthesizes the answer. This uses more tokens.',
@@ -22,7 +29,8 @@ const en={
 '预计超时上限':'Estimated timeout',
 'CoAnyModel 已更新，请重启 Codex。':'CoAnyModel updated. Restart Codex.',
 '普通任务达到阈值时考虑外派，批量任务不限长度。':'The threshold applies to standard tasks. Batches may be shorter.',
-'仅自动分工时尝试降低强度，复杂任务沿用模型设置。':'Automatic routing can lower effort. Complex tasks keep the model setting.',
+'派单时自动选择':'Selected at dispatch','后端暂不可用，本轮在本地处理':'Provider temporarily unavailable. Keeping this task local.','按阶段选择':'By stage','请求档位':'Requested effort','其中推理':'Reasoning',
+'智能节流默认按任务选档。摘要优先低档，跨文件分析和归因优先中档，竞态与深度审查优先高档。以模型设置为上限。':'Economy adapts to the task. Summaries prefer low, cross-file analysis and diagnosis prefer medium, race conditions and deep reviews prefer high. The model setting caps the effort.',
 '请求超时（秒）':'Request timeout (seconds)','自动':'Automatic',
 '留空时自动分工按输入长度等待 180、300 或 420 秒。':'Leave blank for 180, 300 or 420 seconds based on input size for automatic tasks.',
 '外部调用已暂停':'External calls paused','已达到每日上限':'Daily limit reached',
@@ -47,7 +55,7 @@ const en={
 '保存接续计划后':'After saving the handoff','打开接续终端':'Open terminal','仅保存计划':'Save only',
 '额度接续':'Quota handoff','已用额度预警（%，0 关闭）':'Usage warning (%, 0 disables)',
 '暂无额度数据':'Usage unavailable','预警已关闭':'Warning disabled',
-'自动分工的思考强度':'Automatic routing effort','优先低强度':'Prefer low effort','按模型设置':'Use model setting',
+'自动分工的思考强度':'Automatic routing effort','智能选择（常规任务优先低档）':'Adaptive (prefer low for routine work)','按模型设置':'Use model setting',
 '任一窗口达到阈值时，提醒 Codex 保存计划与验收标准。运行 Continue 启动外部接续。':'When either window reaches the threshold, Codex is asked to save a plan and acceptance criteria. Run Continue to resume externally.',
 '不限次数':'Unlimited',
 '自动保存':'Autosave','已自动保存':'Saved','正在保存…':'Saving…','请检查设置':'Check settings',
@@ -150,7 +158,7 @@ function translate(node){
     if(node.data!==text)node.data=text;
     return;
   }
-  if(node.nodeType!==Node.ELEMENT_NODE || node.matches('script,style,#language,#picked,#inbox,#dialogue,#chatModel,.entry strong'))return;
+  if(node.nodeType!==Node.ELEMENT_NODE || node.matches('script,style,#language,#picked,#inbox,#dialogue,#singleResult,#attachmentInfo,#chatModel,.entry strong'))return;
   for(const attr of ['placeholder','aria-label']){
     if(!node.hasAttribute(attr))continue;
     const label=node.getAttributeNode(attr);
@@ -173,7 +181,7 @@ function initLanguage(value){
   setLanguage(value||(/^zh/i.test(navigator.language)?'zh':'en'));
   const observer=new MutationObserver(changes=>{
     for(const c of changes){
-      if(c.target.closest?.('script,style,#language,#picked,#inbox,#dialogue,#chatModel,.entry strong'))continue;
+      if(c.target.closest?.('script,style,#language,#picked,#inbox,#dialogue,#singleResult,#attachmentInfo,#chatModel,.entry strong'))continue;
       if(c.type==='attributes')translate(c.target);
       else for(const n of c.addedNodes)translate(n);
     }

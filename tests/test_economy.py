@@ -14,6 +14,7 @@ sys.path.insert(0,str(SCRIPTS))
 import economy
 import hook
 import local_index
+import local_facts
 import quota
 import resume_external as resume
 import routing as rt
@@ -136,6 +137,108 @@ class EconomyTests(unittest.TestCase):
         quota.io.save(rt.ROOT/".quota.json",json.dumps(payload))
         self.assertFalse(quota.current(90)["near"])
 
+    def test_adaptive_ceilings(self):
+        models,r,p=server.config()
+        model=models["sample"]
+        for stage,task,level in [("review","Review component","low"),("review","Cross-file review","medium"),
+                                 ("summarize","总结死锁会议记录","low"),("logs","诊断故障根因","medium"),
+                                 ("review","深度审查竞态","high")]:
+            step=dict(stage=stage,_target=economy.effort_target(stage,task))
+            self.assertEqual(economy.settings(model,p,step)["reasoning_effort"],level)
+            for current in ("low","minimal","auto","none"):
+                other=dict(model,reasoning_effort=current)
+                self.assertEqual(economy.settings(other,p,step)["reasoning_effort"],current)
+            self.assertEqual(economy.settings(model,dict(p,quick=0),step)["reasoning_effort"],"high")
+        self.assertEqual(economy.settings(dict(model,reasoning_effort="medium"),p,step)["reasoning_effort"],"medium")
+        self.assertEqual(economy.settings(dict(model,efforts=["none","low","high"]),p,
+                         dict(stage="review",_target="medium"))["reasoning_effort"],"low")
+
+    def test_prefix_and_anchor(self):
+        alias="sample"
+        quota.io.save(rt.ROOT/"inbox"/alias/"public.txt","M012 verified line\n"+"x"*18500)
+        m,r,p=server.config()
+        step=dict(access="staged",stage="summarize",chars=4500,intent="auto",inputs=["public.txt"],
+                  recipient=rt.target(alias,m[alias]))
+        a,b=[server.prepare(dict(step,task=task),session=session) for task,session in
+             [("总结第一个方案","sessionA"),("总结第二个方案","sessionB")]]
+        self.assertEqual(a["_messages"][0],b["_messages"][0])
+        x,y=[j["_messages"][1]["content"] for j in (a,b)]
+        self.assertEqual(x.rsplit("User request:",1)[0],y.rsplit("User request:",1)[0])
+        self.assertTrue(x.endswith("总结第一个方案"))
+        self.assertNotIn("sessionA",x)
+        self.assertNotIn("sessionB",y)
+        self.assertEqual(a["_step"]["_target"],"low")
+        hits=economy.evidence("answer M012",a["_sources"],True)
+        economy.contextualize(hits,a["_sources"],rows_only=True)
+        self.assertEqual(hits[0]["context"],"1 M012 verified line")
+        self.assertEqual(len(economy.evidence("`verified` M012",a["_sources"],True)),1)
+        self.assertEqual(economy.evidence("answer M012",a["_sources"]),[])
+        self.assertEqual(economy.evidence("M012",[dict(name="x",text="M0129")],True),[])
+        self.assertNotIn("verified",json.dumps(economy.recovery(a["_sources"],"summarize")))
+
+    def test_missing_size_hint(self):
+        m,r,p=server.config()
+        root=rt.ROOT/"inbox"/"sample"
+        quota.io.save(root/"large.txt","x"*24000)
+        quota.io.save(root/"small.txt","tiny")
+        job=dict(stage="summarize",task="总结全文",access="staged",
+                 recipient=rt.target("sample",m["sample"]),inputs=["large.txt"])
+        self.assertEqual(server.prepare(job)["_step"]["chars"],len((root/"large.txt").read_text()))
+        with patch.object(server,"read_blocks",side_effect=AssertionError):
+            for bad in (dict(inputs=["small.txt"]),dict(inputs=["../large.txt"]),
+                    dict(chars=1),dict(access="restricted"),dict(recipient="changed"),
+                    dict(inputs=["missing.txt"]),dict(task="仅限本地，总结全文")):
+                with self.assertRaises(rt.Problem):
+                    server.prepare(dict(job,**bad))
+
+    def test_failure_cooldown(self):
+        m,r,p=server.config()
+        step=dict(stage="logs",access="staged",chars=28000)
+        def finish(status,err):
+            row=rt.reserve("sample","logs",1,None)
+            rt.finish(row,dict(status=status,error=err))
+        self.assertFalse(rt.cooling("sample"))
+        self.assertFalse(rt.DB.exists())
+        finish("failed","API HTTP 400.")
+        self.assertFalse(rt.cooling("sample"))
+        finish("failed","API HTTP 502.")
+        self.assertEqual(server.plan(m,r,p,step)["route"],"codex")
+        self.assertFalse(rt.cooling("other"))
+        self.assertEqual(server.plan(m,r,p,dict(step,intent="external"))["route"],"external")
+        self.assertEqual(server.plan(m,r,dict(p,rules=dict(p["rules"],logs="external:sample")),step)["route"],"external")
+        now=time.time()
+        with patch.object(rt.time,"time",return_value=now+46):
+            self.assertFalse(rt.cooling("sample"))
+        finish("failed","Time limit reached.")
+        with patch.object(rt.time,"time",return_value=now+47):
+            self.assertTrue(rt.cooling("sample"))
+        finish("failed","API HTTP 429.")
+        with patch.object(rt.time,"time",return_value=now+100):
+            self.assertTrue(rt.cooling("sample"))
+        finish("completed","")
+        self.assertFalse(rt.cooling("sample"))
+
+    def test_named_native_relays(self):
+        m,r,p=server.config()
+        def hint(prompt,policy=p):
+            return hook.routing_message(prompt,policy,m,r)
+        for prefix in ["允许开启3个Sample子代理","请使用三名 ABC 子智能体","Launch 3 sample subagents"]:
+            h=hint(prefix+"，分别完成题目 PRIVATE")
+            self.assertIn("up to 3 native",h)
+            self.assertIn("alias=sample",h)
+            self.assertIn("one_shot=true",h)
+            self.assertNotIn("PRIVATE",h)
+        self.assertIn("alias=sample",hint("开启3个sample子代理",dict(p,mode="manual")))
+        self.assertIn("inline text only",hint("开启3个sample子代理，禁止读取文件"))
+        for s in ["不要开启3个sample子代理","例如，开启3个sample子代理","允许开启3个sample子代理吗？",
+                  "使用3个sample子代理，仅限本地","仅预演，开启2个sample子代理"]:
+            self.assertNotIn("spawn_agent",hint(s))
+        self.assertIn("No dispatch",hint("使用17个sample子代理"))
+        self.assertIn("No dispatch",hint("使用2个unknown子代理"))
+        for opt in (dict(mode="off"),dict(daily_limit=0)):
+            self.assertEqual(hint("使用3个sample子代理",dict(p,**opt)),"")
+        self.assertFalse(rt.DB.exists())
+
     def test_matching_role_and_effort(self):
         models,routes,p=server.config()
         step=dict(stage="logs",access="staged",workload="bulk",chars=20000,intent="auto",alias="sample")
@@ -147,6 +250,24 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(economy.settings(dict(model,efforts=["high"]),p,step)["reasoning_effort"],"high")
         self.assertEqual(economy.settings(model,p,dict(step,intent="external")),model)
         self.assertEqual(model["reasoning_effort"],"high")
+
+    def test_enabled_effort_and_observability(self):
+        m=server.config()[0]["sample"]
+        for mode in ("economy","maximum","intensive"):
+            p=rt.policy(dict(mode=mode,quick=2),{"sample":m})
+            for stage in rt.STAGES:
+                step=dict(stage=stage,intent="auto")
+                target="low" if mode!="intensive" and stage in ("logs","writing","summarize","research") else "high"
+                self.assertEqual(economy.settings(m,p,step)["reasoning_effort"],target)
+                for choices in (["none","high"],["none","medium","high"],["none","low","high"]):
+                    x=economy.settings(dict(m,efforts=choices),dict(p,quick=1),step)
+                    self.assertNotEqual(x["reasoning_effort"],"none")
+                self.assertEqual(economy.settings(m,p,dict(step,workload="complex"))["reasoning_effort"],"high")
+        row=rt.reserve("sample","logs",100,None)
+        rt.finish(row,dict(status="completed",requested_effort="low",usage=dict(total_tokens=13,reasoning_tokens=0)))
+        self.assertEqual(rt.recent()[0]["requested_effort"],"low")
+        self.assertEqual(rt.recent()[0]["reasoning_tokens"],0)
+        self.assertEqual(rt.usage()["reported_tokens"],13)
 
     def test_literal_evidence(self):
         rows=economy.evidence("See `os.fstat(fd)` and `invented`",[dict(name="sample.diff",text="a\nb = os.fstat(fd)")])
@@ -428,6 +549,120 @@ class EconomyTests(unittest.TestCase):
             self.assertFalse(local_index.local_hint("通读并诊断 example.log",str(folder),p,m,r))
             self.assertFalse(local_index.local_hint("诊断 example.log and more.log",str(folder),p,m,r))
         self.assertFalse(rt.DB.exists())
+
+    def test_local_facts_tables(self):
+        sample='code,amount\r\n"abc,xyz",3.6\r\nx,-1.4\r\nx,\r\nx,2\r\n'
+        result=local_facts.reduce_text(sample,".csv",'统计 "amount" 总和 平均值')
+        self.assertEqual(str(result["sum"]),"4.2")
+        self.assertEqual(result["empty_or_null"],1)
+        self.assertEqual(str(result["mean_rounded"]),"1.4000000000")
+        tsv='id\tvalue\n1\t1\n01\t2\n1\t3\n1\t3\n'
+        d=local_facts.reduce_text(tsv,".tsv",'统计 “id” 重复')
+        self.assertEqual((d["distinct_text"],d["duplicate_keys"],d["extra_rows"]),(2,1,2))
+        data='\n'.join(json.dumps(dict(ms=i)) for i in range(1,101))
+        d=local_facts.reduce_text(data,".jsonl",'P95 "ms"')
+        self.assertEqual([d["nearest_rank_p"+str(k)] for k in (50,95,99)],[50,95,99])
+        d=local_facts.reduce_text('{"status":200}\n{"status":502}',".ndjson",'count "status"')
+        self.assertEqual([d["http_2xx"],d["http_5xx"]],[1,1])
+
+    def test_facts_guard_and_ordinary_directory(self):
+        m,r,p=server.config()
+        def run(req):
+            return hook.routing_message(req,p,m,r,str(self.home))
+        quota.io.save(self.home/"file.csv","col\n1\n2\n")
+        task='统计 file.csv "col" 总和'
+        self.assertIn("sum=3",run(task))
+        self.assertIn("sum=3",run("统计 file.csv 的 col 列总和"))
+        self.assertEqual(run("举例说明如何"+task),"")
+        self.assertEqual(run("统计 file.csv 的行数"),"")
+        self.assertIn("sum=3",run("本地速算 "+task))
+        with patch.object(server,"read_blocks",side_effect=AssertionError):
+            for req in ("本地速算 不要读取 "+task, "本地速算 预览 "+task,
+                        '本地速算 统计 ../file.csv "col" 总和',"本地速算 more.tsv "+task):
+                self.assertNotIn("sum=",run(req))
+            self.assertFalse(hook.routing_message("本地速算 "+task,dict(p,mode="off"),m,r,str(self.home)))
+        for bad in ("col,col\n1,2","col\n5,6","col\nnot_numeric",'col\n"1','col\n1e3000'):
+            quota.io.save(self.home/"file.csv",bad)
+            self.assertNotIn("sum=",run("本地速算 "+task))
+        for bad in ('{"ms":NaN}','{"ms":1,"ms":2}','{"ms":0}\n{}','{"ms":[]}'):
+            quota.io.save(self.home/"data.jsonl",bad)
+            self.assertNotIn("sum=",run('local stats sum "ms" data.jsonl'))
+        self.assertFalse(rt.DB.exists())
+
+    def test_facts_inbox_coverage(self):
+        m,r,p=server.config()
+        folder=rt.ROOT/"inbox"/"sample"
+        def run(req):
+            return hook.routing_message(req,p,m,r,str(folder))
+        path=folder/"ci.xml"
+        xml='<testsuites><testsuite tests="111"><testcase/><testcase><skipped/></testcase>'+\
+            '<testcase><failure>SECRET</failure></testcase></testsuite></testsuites>'
+        quota.io.save(path,xml)
+        req="统计 ci.xml 的 JUnit 测试用例"
+        result=run(req)
+        self.assertIn("tests=3 passed=1 failure=1 error=0 skipped=1",result)
+        self.assertNotIn("SECRET",result)
+        self.assertNotIn("ci.xml",result)
+        for s in ('<!DOCTYPE testsuites>'+xml,xml[:-3],xml.replace("skipped","unknown")):
+            quota.io.save(path,s)
+            self.assertEqual(run(req),"")
+        quota.io.save(folder/"event.log","PRIVATE\naabb\nAa\na")
+        result=run('统计 event.log "a" 的出现次数')
+        self.assertIn("literal_nonoverlap=4 matching_lines=3 first_line=2 last_line=4",result)
+        self.assertNotIn("PRIVATE",result)
+        with self.assertRaises(rt.Problem):
+            server.material("sample",["ci.xml"],[])
+        if os.name!="nt":
+            (folder/"alias.log").symlink_to(folder/"event.log")
+            self.assertFalse(run('统计 alias.log "a" 次数'))
+            os.link(folder/"event.log",folder/"second.log")
+            self.assertFalse(run('统计 event.log "a" 次数'))
+
+    def test_all_modes_preplan(self):
+        m,r,_=server.config()
+        r.update(reviewer="sample",coder="sample",tester="sample")
+        folder=rt.ROOT/"inbox"/"sample"
+        quota.io.save(folder/"memo.txt","SECRET"*8)
+        for mode in ("maximum","intensive","manual","economy"):
+            p=rt.policy(dict(mode=mode,rules={"writing":"external:sample"}),m)
+            msg=hook.routing_message("翻译 memo.txt",p,m,r,str(folder))
+            self.assertIn("stage=writing",msg)
+            self.assertIn("recipient=",msg)
+            self.assertNotIn("SECRET",msg)
+            self.assertIn("Keep normal approval",msg)
+            self.assertIn("seconds=0" if mode=="intensive" else "worker_analyze",msg)
+            self.assertNotIn("recipient=",hook.routing_message("不要外发 翻译 memo.txt",p,m,r))
+            self.assertNotIn("recipient=",hook.routing_message("翻译并审查 memo.txt",p,m,r))
+        self.assertFalse(rt.named_stage("设计测试后重构"))
+        self.assertEqual(rt.named_stage("生成补丁 memo.txt"),"code")
+        self.assertEqual(rt.named_stage("提炼要点 memo.txt"),"summarize")
+        self.assertEqual(rt.named_stage("核对结果 memo.txt"),"verify")
+        self.assertFalse(rt.DB.exists())
+
+    def test_review_edges(self):
+        text=("function launch(x){\n  if (await ready()) return;\n"+"// comment\n"*5+
+              "  queued=true;\n}\n"+"\n"*32+"launch(job);\nif (!ok) return;")
+        blocks=[dict(name="a.txt",text=text)]
+        hits=economy.evidence("See `await ready()`",blocks)
+        economy.contextualize(hits,blocks,review=True)
+        context=hits[0]["context"]
+        self.assertIn("queued=true",context)
+        self.assertIn("launch(job);",context)
+        self.assertIn("if (!ok)",context)
+        self.assertLessEqual(len(context),550)
+
+    def test_callee_guard(self):
+        lines=["async function loadForm(){","  if (!await save()) return;","  open();","}"]
+        lines+=["// padding"]*40+["button.onclick=()=>loadForm();"]
+        self.assertIn(1,economy.review_lines(lines,len(lines)-1))
+        lines.insert(0,"function loadForm() {}")
+        self.assertNotIn(2,economy.review_lines(lines,len(lines)-1))
+
+    def test_ambiguous_across_files(self):
+        blocks=[dict(name=k,text="same anchor") for k in ("a.txt","b.txt")]
+        hits=economy.evidence("See `same anchor`",blocks)
+        economy.contextualize(hits,blocks)
+        self.assertTrue(hits[0]["ambiguous"])
 
     def test_index_outlier_shapes(self):
         rows=["--- a/mod%d.py\n+++ b/mod%d.py\n-a < 9\n+a < 8"%(i,i) for i in range(55)]

@@ -54,7 +54,7 @@ def request(alias,target,history,details=False,session="",source="terminal"):
     token=server.key(m)
     with rt.claim_slot(alias,policy["parallel"],m.get("max_parallel",32)):
         row=rt.reserve(alias,"analysis",size,policy["daily_limit"],session,source)
-        job={"status":"failed"}
+        job={"status":"failed","requested_effort":m.get("reasoning_effort","auto")}
         try:
             raw=json.dumps(dict(token=token,settings=m,messages=history)).encode()
             proc=subprocess.run([sys.executable,"-I","-B",script,"--infer"],

@@ -94,6 +94,10 @@ def local_hint(prompt,cwd,p,models,routes):
         return ""
     stage=rt.economy_stage(prompt)
     exact=rt.exact_lookup(rt.INBOX_NAME.sub(" ",prompt))
+    # Sampling before a deterministic grep forces a second tool call to
+    # establish uniqueness. Let the host do that single exact search.
+    if exact and re.search(r"唯一一条|精确匹配|唯一命中|only matching|exact match",prompt,re.I):
+        return ""
     if stage not in ("summarize","logs","analysis","research") and not exact:
         return ""
     # Only inspect the file when it is in the current working directory AND

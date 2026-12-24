@@ -1,13 +1,60 @@
 """Prompt-time routing hints. Only a protected submission may become a temporary local draft."""
 import json
+import re
 from pathlib import Path
 import sys
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 from server import config, plan
+import economy
 import local_index
+import local_facts
 import quota
 import protection
 import routing as rt
+
+
+# An explicit native child is a relay. Its Codex model still belongs to
+# the parent provider. The external model is called only via normal MCP.
+TEAM=re.compile(
+    r"(?:^|[。！？\n，,])\s*(?:请|本次|这次|本轮|please\s+)*"
+    r"(?:允许(?:你)?(?:开启|开|使用|启动|创建|调用)?|开启|启动|创建|调用|使用|"
+    r"spawn|launch|start|use|allow)\s*(\d{1,3}|[一二两三四五六七八九十])\s*(?:个|名|位)?\s*"
+    r"([a-z][a-z0-9_.:/-]{0,127})\s*(?:子代理|子智能体|sub[- ]?agents?\b)",re.I)
+LOCAL=re.compile(r"不要外发|禁止外发|不外发|不要分流|不分流|仅限本地|仅用本地|本地处理|仅用.{0,5}codex|"
+                 r"local.only|do not (?:share|send|delegate)|codex only",re.I)
+
+
+def team_hint(prompt,p,models):
+    if p["mode"]=="off" or p["daily_limit"]==0 or len(prompt)>4096 or LOCAL.search(prompt):
+        return ""
+    matches=list(TEAM.finditer(prompt))
+    if not matches:
+        return ""
+    if (len(matches)!=1 or re.search(r"例如|比如|举例|示例|假如|如果|能否|是否|[？?]|"
+            r"不要(?:开启|启动|调用|使用)|仅预演|do not spawn|for example|preview only|```",prompt,re.I)):
+        return ""
+    count,name=matches[0].groups()
+    n=int(count) if count.isdigit() else "零一二三四五六七八九十".index(count.replace("两","二"))
+    name=name.lower()
+    aliases=[a for a,m in models.items() if name in (a,m["model"].lower())]
+    if not 1<=n<=16 or len(aliases)!=1:
+        return "CoAnyModel: clarify the agent count (1–16) or configured alias. No dispatch."
+    alias=aliases[0]
+    target=rt.target(alias,models[alias])
+    if protection.unavailable({alias:models[alias]},p):
+        return "CoAnyModel: recipient unavailable. No dispatch."
+    if len(target)>512 or not target.isprintable():
+        return "CoAnyModel: invalid recipient. No dispatch."
+    return (f"CoAnyModel explicit delegation. Use up to {n} native spawn_agent children for the "
+            "requested independent tasks only. Each is a Codex relay, not a model override. "
+            f"Name them {alias}-1, etc. Give each only its own task, no inherited context if supported. "
+            "Include in EACH child instruction: call coanymodel worker_analyze once with one_shot=true, "
+            f"intent=external, alias={alias}, recipient={json.dumps(target,ensure_ascii=False)}, "
+            "appropriate permitted stage and access=shareable for authorized text or staged for authorized inbox files. "
+            "Keep approval. No additional tools except worker_wait for pending IDs. Return the model's "
+            "answer or failure. No further delegation. Parent waits and summarizes. No duplicate work. "
+            "Respect local-only stages, scope and fixed pins. If native children unavailable, disclose "
+            "and use worker_batch once instead. No dispatch without an actual authorized task.")
 
 
 def routing_message(prompt,p,models,routes,cwd=None):
@@ -16,51 +63,77 @@ def routing_message(prompt,p,models,routes,cwd=None):
     pins=[k+"="+v for k,v in rules.items() if v.startswith("external:")]
     keep=",".join(k for k,v in rules.items() if v=="codex")
     msg="CoAnyModel "+mode+". Codex only: "+(keep or "none")+". Required: "+(", ".join(pins) or "none")+". "
-    if mode=="off" or (mode=="manual" and not pins):
+    if mode=="off":
         return ""
     if p["daily_limit"]==0:
         return "CoAnyModel paused. Report blocked pins." if pins else ""
-    if mode=="economy":
-        if not pins:
-            local=local_index.local_hint(prompt,cwd,p,models,routes)
-            if local:
-                return local
+    if not isinstance(prompt,str):
+        prompt=""
+    explicit=local_facts.EXPLICIT.match(prompt)
+    team=team_hint(prompt,p,models)
+    if team and not explicit:
+        if local_facts.NO_READ.search(prompt):
+            if re.search(r"仅预演|预览|preview",prompt,re.I):
+                return ""
+            team+=" No file access. Authorized inline text only."
+        return msg+team
+    if local_facts.NO_READ.search(prompt) or (mode=="manual" and not pins):
+        return ""
+    if mode=="economy" and not pins:
+        local=local_facts.hint(prompt,cwd,p,models,routes)
+        if local or explicit:
+            return local or "Local only. No delegation."
+        local=local_index.local_hint(prompt,cwd,p,models,routes)
+        if local:
+            return local
+    if explicit or LOCAL.search(prompt):
+        return "Local only. Report conflicting pins." if pins else ""
+    stage=rt.named_stage(prompt)
+    pinned=stage and rules[stage].startswith("external:")
+    hint=None
+    if mode=="economy" and not pinned:
         hint=rt.economy_hint(prompt,p,models,routes)
-        if hint:
-            stage,size=hint
-            step=dict(stage=stage,chars=size,access="staged",intent="auto")
-            decision=plan(models,routes,p,step)
-            if decision["route"]=="external":
-                alias=decision["alias"]
-                if not protection.unavailable({alias:models[alias]},p,check_slots=True):
-                    if not pins:
-                        msg="CoAnyModel economy. "
-                    recipient=json.dumps(decision["recipient"],ensure_ascii=False)
-                    if len(recipient)>512 or not decision["recipient"].isprintable():
-                        return ""
-                    return msg+(f"Local plan: stage={stage}, chars={size}, access=staged, intent=auto, "
-                                f"recipient={recipient}. If authorized, call worker_analyze directly once "
-                                "with one_shot=true, inputs=named files and the short original task. "
-                                "Keep normal approval. No extra routing call, parallel reading, retry or close. "
-                                "Use returned evidence. Check only material gaps. Respect local-only requests.")
+    elif stage and rules[stage]!="codex" and (mode!="manual" or pinned):
+        alias=rules[stage][9:] if pinned else routes.get(rt.STAGES[stage][1])
+        hint=rt.staged_hint(prompt,stage,alias,models,0)
+    if hint:
+        stage,size=hint
+        decision=plan(models,routes,p,dict(stage=stage,chars=size,access="staged",intent="auto",
+            _target=economy.effort_target(stage,prompt)))
+        if decision["route"] in ("external","parallel"):
+            alias=decision["alias"]
+            recipient=json.dumps(decision["recipient"],ensure_ascii=False)
+            if (len(recipient)<=512 and decision["recipient"].isprintable()
+                    and not protection.unavailable({alias:models[alias]},p,check_slots=True)):
+                if mode=="economy" and not pins:
+                    msg=("CoAnyModel economy. Use returned source rows directly for supported claims. "
+                         "No duplicate review. On failure use local index once, never resend. ")
+                msg+=(f"Local plan: stage={stage}, chars={size}, access=staged, intent=auto, recipient={recipient}. "
+                      "Only for authorized named inbox files. Keep normal approval. Skip routing for this step. ")
+                if mode!="intensive":
+                    return msg+("Call worker_analyze once with one_shot=true, inputs=filenames, planned chars and short task. "
+                                "Use supplied evidence. Batch material gaps into one targeted read if needed. No parallel reads, retries or close. "
+                                "Wait only on pending ID. Respect local-only requests. "
+                                +("Keep planning local. Delegate eligible final drafting." if mode=="maximum" else ""))
+    if mode=="economy":
         if not pins:
             return ""
         msg+=f"Threshold {p['threshold']} characters. Apply explicit pins only via worker_route, intent=auto. "
+    elif mode=="manual":
+        msg+="Only pinned stages. Plan those together via worker_route(intent=auto). Batch independent work once. "
     elif mode=="intensive":
-        msg+=("For EVERY applicable stage including planning, verification and final drafting, run worker_route "
-              "with intent=auto. For parallel routes send the SAME authorized task and evidence to the named "
-              "recipient via worker_batch(one_shot=true, seconds=0). Keep normal approval. Immediately perform "
-              "your own independent work before worker_wait(wait_all=true, seconds=175). Compare both results, "
-              "check disagreements and synthesize one final response yourself. Never duplicate side effects. "
-              "If unavailable, continue locally and disclose missing coverage. Never resend. ")
+        msg+=("Plan all remaining stages together via worker_route(intent=auto), including planning, verification "
+              "and final drafting. For each parallel stage submit the SAME authorized task via "
+              "worker_batch(one_shot=true, seconds=0). Keep normal approval. Work independently now. "
+              "Compare both results, verify disagreements and synthesize. Execute side effects once. "
+              "Report missing coverage. ")
     elif mode=="maximum":
-        msg+=("Plan, assign and maintain conversation context. Delegate permitted work including short and complex tasks, "
-              "review, verification and final drafting. Do not redo the work. Only local tools can execute commands and edits. "
-              "Use worker_route once before reading, intent=auto, omit alias. Use one worker_batch for independent tasks "
-              "or worker_analyze for one. Keep normal approval. Standalone reports use one_shot=true, omit seconds, skip worker_close. "
-              "Pass staged filenames only. Never reread delegated sources. Verify disputed details. "
-              "Wait only on pending IDs via worker_wait(wait_all=true, seconds=175). Never resend. ")
-    return msg+"Keep private data local. Respect local-only requests."+(" Report blocked pins." if pins else "")
+        msg+=("Plan locally. Delegate eligible steps including verification and final drafting. "
+              "One worker_route(intent=auto) for all steps before reading. Use worker_batch for independent "
+              "steps or worker_analyze for one. Keep normal approval. Send filenames for staged files. "
+              "Use one_shot=true for reports. Check gaps only. Only local tools execute commands or edits. ")
+    return msg+("Wait only on pending IDs with worker_wait(wait_all=true, seconds=175). Never resend. "
+                "Keep private data local. Respect local-only requests."+(" Report blocked pins." if pins else ""))
 
 
 def context(after=False):

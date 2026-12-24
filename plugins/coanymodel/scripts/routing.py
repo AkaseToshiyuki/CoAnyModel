@@ -74,7 +74,7 @@ def policy(doc, models):
     p["max_rules"]["plan"]="codex"
     limit=p["daily_limit"]
     check(limit is None or type(limit) is int and 0<=limit<=9007199254740991,"Invalid daily_limit")
-    for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,1),("auto_open",0,1),
+    for k,a,b in (("threshold",100,120000),("parallel",1,32),("warn_at",0,100),("quick",0,2),("auto_open",0,1),
                   ("protection",0,1),("protect5",0,100),("protect7",0,100)):
         check(type(p[k]) is int and a<=p[k]<=b,"Invalid "+k)
     return p
@@ -111,9 +111,9 @@ ECONOMY_TASKS=(
     ("review", r"代码审查|审查|审阅|审计|\breview\b|\baudit\b"),
     ("logs", r"故障归因|根因|诊断|排查|日志分析|root cause|diagnos"),
     ("research",r"证据提取|提取证据|文献综述|extract evidence|literature review"),
-    ("summarize",r"摘要|总结|概括|梳理|归纳|综述|summari[sz]|synthesi"),
-    ("analysis",r"趋势分析|综合分析|比较差异|对比分析|analy[sz]e trends|compare findings"),
-    ("tests",r"测试设计|设计测试|测试缺口|test gaps|design tests"),
+    ("summarize",r"摘要|总结|概括|梳理|归纳|综述|提炼要点|会议纪要整理|整理会议纪要|summari[sz]|synthesi|extract key points|distill findings"),
+    ("analysis",r"趋势分析|综合分析|比较差异|对比分析|差异分析|分析趋势|提取共性|对照分析|analy[sz]e trends|compare findings|compare differences"),
+    ("tests",r"测试设计|设计测试|测试缺口|测试方案|补充测试用例|test gaps|design tests|test plan|generate test cases"),
 )
 
 
@@ -155,7 +155,10 @@ def economy_hint(prompt,p,models,routes):
     stage=economy_stage(prompt)
     if not stage or p["rules"][stage]!="auto":
         return None
-    alias=routes.get(STAGES[stage][1])
+    return staged_hint(prompt,stage,routes.get(STAGES[stage][1]),models,p["threshold"])
+
+
+def staged_hint(prompt,stage,alias,models,threshold):
     if alias not in models:
         return None
     names=list(dict.fromkeys(INBOX_NAME.findall(prompt)))
@@ -177,9 +180,27 @@ def economy_hint(prompt,p,models,routes):
         return None
     # Even four-byte code points and optional BOMs must clear the threshold.
     minimum=(size-3*len(names)+3)//4
-    if minimum>=p["threshold"] and size<=115000:
+    if minimum>=threshold and size<=115000:
         return stage,minimum
     return None
+
+
+# Fixed stage cues. A mixed request falls back to a single metadata batch.
+EXTRA_TASKS=(
+    ("plan",r"制定计划|架构设计|需求分析|design architecture|make a plan"),
+    ("code",r"编写代码|实现功能|生成补丁|修复|重构|write code|refactor|generate a patch"),
+    ("writing",r"翻译|润色|改写|translate|proofread|rewrite"),
+    ("verify",r"验收|验证结果|核对结果|acceptance check|verify results"),
+    ("final",r"最终报告|最终结论|交付文档|final report|final answer"),
+)
+
+
+def named_stage(prompt):
+    if not isinstance(prompt,str) or len(prompt)>2048:
+        return None
+    body=INBOX_NAME.sub(" ",prompt)
+    stages={s for s,pattern in ECONOMY_TASKS+EXTRA_TASKS if re.search(pattern,body,re.I)}
+    return next(iter(stages)) if len(stages)==1 else None
 
 
 def decide(models,routes,p,a):
@@ -315,6 +336,7 @@ def _trim(db):
             n=n+excluded.n,completed=completed+excluded.completed,tokens=tokens+excluded.tokens,
             reported=reported+excluded.reported,sent=sent+excluded.sent,received=received+excluded.received,
             elapsed=elapsed+excluded.elapsed,finished=finished+excluded.finished""",cutoff)
+    db.execute("DELETE FROM effort_log WHERE id<?",cutoff)
     db.execute("DELETE FROM details WHERE id<?",cutoff)
     db.execute("DELETE FROM calls WHERE rowid<?",cutoff)
     db.execute("DELETE FROM totals WHERE day < date(?, '-29 day')",(today(),))
@@ -326,6 +348,9 @@ def _connect():
     try:
         if not platform.WINDOWS:
             os.chmod(DB,0o600)
+        # Keep the original calls and details layouts for running older clients.
+        db.execute("""CREATE TABLE IF NOT EXISTS effort_log(
+            id INTEGER PRIMARY KEY, requested_effort TEXT, reasoning_tokens INTEGER)""")
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='totals'").fetchone():
             db.execute("BEGIN IMMEDIATE")
             _prepare(db)
@@ -368,6 +393,30 @@ def error_code(message):
     return "invalid"
 
 
+def cooling(alias):
+    """Short per-alias circuit using only the last completed transport events."""
+    if not DB.exists():
+        return False
+    check(not platform.linked(DB),"Invalid activity file")
+    with closing(sqlite3.connect(str(DB),timeout=.15)) as db:
+        try:
+            rows=db.execute("""SELECT error, started+elapsed_ms/1000.0 AS ended
+                FROM calls LEFT JOIN details ON calls.rowid=details.id
+                WHERE alias=? AND status IN ('completed','failed') AND elapsed_ms IS NOT NULL
+                ORDER BY ended DESC,calls.rowid DESC LIMIT 3""",(alias,)).fetchall()
+        except sqlite3.OperationalError:
+            return False  # Older clients may not have a details table yet.
+    now=time.time()
+    n=0
+    for error,end in rows:
+        if (not error or not 0<=now-end<180 or
+                not (error in ("timeout","dns","tls","disconnect","refused","network","HTTP 429","HTTP 408")
+                     or error.startswith("HTTP 5"))):
+            break
+        n+=1
+    return bool(n and now-rows[0][1]<(45,90,180)[n-1])
+
+
 def finish(row,job):
     ident,day,alias,stage,started=row
     u=job.get("usage",{})
@@ -387,8 +436,14 @@ def finish(row,job):
                        received=received+?,elapsed=elapsed+?,finished=finished+1
                        WHERE day=? AND alias=? AND stage=?""",
                        (job["status"]=="completed",tokens or 0,tokens is not None,size,elapsed,day,alias,stage))
-        elif job["status"]=="failed":
-            db.execute("UPDATE details SET error=? WHERE id=?",(error_code(job.get("error","")),ident))
+        else:
+            effort=job.get("requested_effort")
+            reasoning=u.get("reasoning_tokens")
+            if effort in ("auto","none","minimal","low","medium","high","xhigh","max"):
+                db.execute("INSERT OR REPLACE INTO effort_log VALUES(?,?,?)",
+                           (ident,effort,reasoning if type(reasoning) is int and 0<=reasoning<10**12 else None))
+            if job["status"]=="failed":
+                db.execute("UPDATE details SET error=? WHERE id=?",(error_code(job.get("error","")),ident))
         db.commit()
 
 
@@ -413,7 +468,9 @@ def recent():
     with closing(_connect()) as db:
         db.row_factory=sqlite3.Row
         rows=[dict(r) for r in db.execute("""SELECT started,alias,stage,status,elapsed_ms,tokens,
-            session,source,error FROM calls LEFT JOIN details ON calls.rowid=details.id
+            session,source,error,requested_effort,reasoning_tokens
+            FROM calls LEFT JOIN details ON calls.rowid=details.id
+            LEFT JOIN effort_log ON calls.rowid=effort_log.id
             ORDER BY calls.rowid DESC LIMIT 100""")]
     # Resolve local titles only for sessions in this list. Never open conversation transcripts.
     ids={r["session"] for r in rows if r["session"]}

@@ -46,6 +46,9 @@ html{scroll-padding-bottom:110px}
 #dirty,#modelStatus{color:var(--green)} #dirty.warn-text{color:#ffbe88} .actions #modelStatus{margin-right:auto}
 nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 #guard{max-width:850px;margin:auto}#guard textarea{width:100%;font:inherit;color:inherit;background:#111519;border:1px solid var(--line);border-radius:10px;padding:14px;resize:vertical}
+#singleResult{white-space:pre-wrap;overflow-wrap:anywhere;max-height:48vh;overflow:auto;line-height:1.6}
+#singleResult:not(:empty){margin-top:16px;padding:16px;background:#111518;border-radius:10px}
+#attachmentInfo{flex:1;overflow-wrap:anywhere}
 #guard .row{flex-wrap:wrap}#pending{flex:1;min-width:180px}#guard input[type=checkbox]{width:auto;min-height:auto}
 #dialogue article{padding:16px 0;border-bottom:1px solid var(--line)}
 #dialogue article div{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:8px}
@@ -73,7 +76,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
 @media(max-width:460px){header>div{gap:7px}header button{padding:7px 8px}header .mark{display:none}}
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.8</span><button type="button" class="push" id="language">English</button><button type="button" id="off"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span id="offText">关闭插件</span></button></div></header>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.9</span><button type="button" class="push" id="language">English</button><button type="button" id="off"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span id="offText">关闭插件</span></button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button id="guardTab">保护对话</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
@@ -88,7 +91,7 @@ footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
 <label>输入字符数<input id="length" type="number" value="12000" min="0"></label><label>材料范围<select id="access"><option value="shareable">允许外发</option><option value="staged" selected>专用收件目录</option><option value="restricted">禁止外发</option></select></label></div>
 <div class="pale"><strong id="dest"></strong><p id="why"></p><small id="expected"></small></div><small>按当前设置预演</small></div>
 <div class="box"><h2>节流与限制</h2><div class="two"><label>每日上限（0 暂停）<input id="daily_limit" type="number" min="0" max="9007199254740991" placeholder="不限次数"></label><label>全局最大并发<input id="parallel" required type="number" min="1" max="32"></label><label class="full">智能节流的字符阈值<input id="threshold" required type="number" min="100" max="120000"><small>仅考虑专用收件目录中的文件，批量任务也需达到阈值。</small></label>
-<label class="full">自动分工的思考强度<select id="quick"><option value="1">优先低强度</option><option value="0">按模型设置</option></select><small>仅自动分工时尝试降低强度，复杂任务沿用模型设置。</small></label></div></div>
+<label class="full">自动分工的思考强度<select id="quick"><option value="1">智能选择（常规任务优先低档）</option><option value="2">按阶段选择</option><option value="0">按模型设置</option></select><small>智能节流默认按任务选档。摘要优先低档，跨文件分析和归因优先中档，竞态与深度审查优先高档。以模型设置为上限。</small></label></div></div>
 <div class="box"><h2>任务流程保护</h2><div class="two">
 <label class="full">保护模式<select id="protection"><option value="1">自动接管</option><option value="0">关闭</option></select></label>
 <label>5 小时剩余 ≤ %<input id="protect5" required type="number" min="0" max="100"></label>
@@ -102,11 +105,18 @@ footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
 <div class="box"><h2>按模型放行文件</h2><p>把 UTF-8 文本放入 <code id="inbox"></code> 下对应的模型别名目录。</p></div></section>
 <section id="guard" class="split" hidden>
 <div class="box"><div class="row"><h2 id="protectionState">外部模型直连</h2><button id="newChat" class="push">新建对话</button></div>
-<label>接收模型<select id="chatModel"></select></label>
+<label id="recipientLabel">接收模型<select id="chatModel"></select></label>
+<div class="row space"><label><input id="singleTask" type="checkbox"> 独立任务</label> <small id="standaloneNote">只发本次任务与所选文件，不带对话历史。</small></div>
+<div id="attachmentBox" hidden>
+<label>选择文件（最多 8 个 UTF-8 文本文件）<input id="attachments" type="file" multiple accept=".txt,.md,.log,.diff,.patch,.csv,.tsv,.jsonl,.ndjson,.json,.xml,.py,.js,.ts,.css,.html,.sql,.rs,.go,.java,.c,.cpp,.h"></label>
+<div class="row"><small id="attachmentInfo"></small><button id="clearFiles">清空文件</button></div>
+</div>
+<div id="normalChat">
 <p class="mini">消息和本页对话历史将发给所选模型。不会自动上传其他聊天、工作区文件或附件。</p>
 <div id="draftBox" class="pale" hidden><label>本机草稿（10 分钟有效）</label><div class="row"><select id="pending"></select><button id="loadDraft">载入草稿</button><button id="removeDraft">移除</button></div></div>
 <div id="planBox" class="space" hidden><label><input id="includePlan" type="checkbox"> 附上以下计划和验收标准</label><textarea id="savedPlan" rows="5"></textarea></div>
-<div id="dialogue" aria-live="polite"></div>
+<div id="dialogue" aria-live="polite"></div></div>
+<div id="singleResult" aria-live="polite" hidden></div>
 <textarea class="space" id="compose" rows="5" placeholder="输入任务，按 Ctrl / ⌘ + Enter 发送"></textarea>
 <div class="row space"><small id="chatStatus" role="status"></small><button class="primary" id="directSend">发送给外部模型</button></div></div></section>
 <section id="usage" class="split" hidden><div class="row"><h2>外部 API 用量</h2></div><div class="stats" id="stats"></div><div class="box"><h2>最近 100 次调用</h2><p id="emptyCalls" hidden>暂无调用记录</p><table id="logTable"><thead><tr><th>会话与时间</th><th>模型与阶段</th><th>状态</th><th>Token</th><th>耗时</th></tr></thead><tbody id="records"></tbody></table><p class="space">Token 合计仅含接口返回的用量。</p></div></section>
@@ -205,7 +215,7 @@ async function preview(){let i=++seq;$('expected').replaceChildren();
  if(mode==='off'){$('dest').textContent='Codex';$('why').textContent='CoAnyModel 已关闭';return}
  try{let x=await post('preview',{...settings(),step:{stage:$('stage').value,access:$('access').value,workload:$('work').value,chars:Number($('length').value)}});if(i!==seq)return;$('dest').textContent=x.route==='parallel'?'Codex + '+x.alias:x.route==='external'?'外部模型 · '+x.alias:x.route==='blocked'?'暂停此阶段':'Codex';$('why').textContent=x.reason;
  if(['parallel','external'].includes(x.route)&&x.timeout_s){
-   $('expected').append(el('span','预计超时上限'),' '+x.timeout_s+' s · ',el('span','思考强度'),' ',el('span',levels[x.effort]||'模型默认'));
+   $('expected').append(el('span','预计超时上限'),' '+x.timeout_s+' s · ',el('span','思考强度'),' ',el('span',x.adaptive?'派单时自动选择':levels[x.effort]||'模型默认'));
  }
 }catch(e){if(i===seq){$('dest').textContent='无法预演';$('why').textContent=e.message}}}
 /* protection */
@@ -230,8 +240,19 @@ function activity(d){$('stats').replaceChildren();$('records').replaceChildren()
     badge.className=r.status;state.append(badge);
     if(r.error)state.append(el('small',({network:'网络连接失败',dns:'域名解析失败',tls:'TLS 连接失败',disconnect:'连接中断',refused:'连接被拒绝',timeout:'请求超时',empty:'无正文',truncated:'输出被截断',launch:'启动失败',
       exit:'进程退出',reload:'请重启 Codex',invalid:'响应异常'})[r.error]||r.error));
+    if(r.requested_effort){
+      const effort=el('small');
+      effort.append(el('span','请求档位'),' '+r.requested_effort);
+      model.append(effort);
+    }
+    const count=el('div',r.tokens??'—');
+    if(r.reasoning_tokens!=null){
+      const thinking=el('small');
+      thinking.append(el('span','其中推理'),' '+r.reasoning_tokens);
+      count.append(thinking);
+    }
     const duration=r.elapsed_ms;
-    row('records',[session,model,state,r.tokens??'—',duration==null?'—':duration<1000?duration+' ms':(duration/1000).toFixed(1)+' s']);
+    row('records',[session,model,state,count,duration==null?'—':duration<1000?duration+' ms':(duration/1000).toFixed(1)+' s']);
   }
 }
 function quotaView(d){

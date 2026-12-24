@@ -1,10 +1,20 @@
-# CoAnyModel 0.3.8
+# CoAnyModel 0.3.9
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
 CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or use local rules to route large staged inputs. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
 
 ![CoAnyModel routing dashboard with a simulated model](docs/en.png)
+
+## Named external subagents
+
+Enable the UserPromptSubmit hook and configure a model alias. For an alias called `deepseek`, try this prompt.
+
+> Launch 3 DeepSeek subagents. Give each one of the three approved public inputs. Send only its own assignment and summarize the results in the parent thread.
+
+The hook asks the host to create up to three native Codex children. Each child makes one approved call to the selected external model and reports its result or failure. Inspect assignments, calls and replies in the host’s subagent view when available. The host controls labels and rendering. For more work, specify the child and authorize the new input. One-shot external calls do not keep remote conversation history.
+
+[Native agents inherit the parent provider](https://developers.openai.com/codex/subagents/). Each child consumes Codex tokens. On hosts without native agents, `worker_batch` can submit parallel tasks as one tool operation. Economy uses direct tools by default. Use a configured alias or exact model ID and request 1–16 agents. Host limits, stage rules, approvals, concurrency and daily limits still apply.
 
 ## Call history
 
@@ -56,13 +66,21 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Economy and quota handoff
 
+- **Automatic local statistics in chat**. Try `Count distinct values in the order_id column of orders.tsv` or `Count JUnit tests in suite.xml`. In Economy without external pins the hook can read one explicitly named flat UTF-8 file of up to 480,000 bytes in the current working directory. Quote the field name or identify one column. Quote a literal for log matches. Only fixed labels and numeric facts enter the chat. Native chat still consumes usage.
+- **Adaptive effort** uses local rules on short instructions. Summaries prefer Low, cross-file analysis and root cause diagnosis prefer Medium, and race conditions, deadlocks and deep reviews prefer High. The model setting caps the level. Provider defaults, manually disabled reasoning, explicit assignments and Intensive mode retain their settings. Automatic selection never disables reasoning. By stage lowers only summaries, logs, research and writing. Use model setting keeps the selected level.
+- **Prefix reuse** places staged data in its original order before the variable instruction. Requests with the same model, effort and role may benefit from the provider’s prefix cache. The plugin returns compact evidence from the submitted snapshot, including matching record IDs.
+- **Failure handling** avoids automatic retries. Timeouts, network errors and HTTP 408, 429 or 5xx pause automatic Economy dispatch for that alias for 45, 90 or 180 seconds based on the last consecutive failures in three minutes. Success clears the pause. A failed job may include partial line ranges for a targeted local check. Explicit assignments and pins still follow their existing rules.
+- Tables accept up to 50,000 data rows. Blank lines are skipped. Empty strings and JSON nulls are excluded from calculations. Distinct counts use text. Decimals support up to 18 integer and 12 fractional digits. Means round to 10 decimal places. P50, P95 and P99 use nearest rank. JUnit counts testcase elements, and literal matches are non-overlapping. Check grouped and filtered requests separately.
+- For **standalone tasks**, select Standalone task in Protected chat. Confirm the model, choose shareable files and click Send to model. Only the current task and selected files are sent, without previous messages or drafts. Encoded task and files must fit 119,700 characters. Provider charges may apply. This is a direct user action independent of automatic stage routing.
+- Manual pins, Maximum savings and Intensive now support local preplanning for named inbox tasks. Batch remaining route checks together. Intensive retains independent work on both sides. Exact duplicate automatic one-shot reports outside parallel mode reject the whole batch before dispatch. Waiting for up to two one-shot jobs returns 3,200 characters per job by default.
+
 The Economy hook looks for reviews, diagnostics, evidence extraction, summaries, synthesis and test design. Name files in the assigned role’s inbox with a short request such as “Review changes.diff for concurrency issues”. The initial size check uses metadata, with a conservative lower bound of one character per four UTF-8 bytes and a combined ceiling of 115,000 bytes. Dispatch rechecks the task and character count from the snapshot. Preview uses the supplied metadata alone. Exact lookups stay local. Some requests receive only a list of candidate line numbers. Quota warnings and fixed assignments operate separately. Cache behavior, approvals, waits and verification can affect usage. Per-turn savings cannot be guaranteed.
 
 When the working directory is the configured inbox and the request names one file (4,096–115,000 bytes), Economy can scan it locally for repeated patterns. It groups similar log lines, prose and repeated patch sections. A small index of outliers and representative line numbers helps Codex inspect the file in one local read. This index contains no source text, is never saved and is only a sample. A targeted review asking how or whether a specific behaviour occurs stays local. A full review bypasses sampling. No external request or approval is needed for the index.
 
 For eligible work the prompt hook plans locally and provides the configured recipient. An authorized one-shot task can go straight to `worker_analyze` with normal approval. The server rejects a changed recipient and checks permissions, limits and actual file lengths again. The hook itself never calls a model. Automatic one-shot results can include small source windows for unique matches and mark ambiguous ones. Inspect material gaps before relying on the report.
 
-Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. Automatic work prefers lower reasoning effort when supported. Turn this off under **Limits** to keep the model setting. The default threshold is 4,000 characters for standard and batch tasks. Lower effort only applies to eligible automatic work when the model is set to a higher level and supports low effort.
+Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. The preview uses metadata only. The actual task determines adaptive effort at dispatch. Requested effort and provider-reported reasoning tokens are shown in usage. Reasoning tokens are included in the completion total.
 
 ### Parallel work and timeouts
 

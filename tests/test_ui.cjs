@@ -71,4 +71,34 @@ async function testProtection(){
   saving.resolve(true);await Promise.all([first,second]);
   assert.equal(sent,1);assert.equal(discarded,1);
 }
-(async()=>{await testMerge();await testProtection()})().catch(e=>{console.error(e);process.exitCode=1});
+async function testStandalone(){
+  const env=view(),{$}=env,calls=[];
+  Object.assign(env,{lang:'en',TextDecoder,data:{
+    models:[{alias:'a',destination:'api',credentials:'configured'}],
+    routes:{analyst:'a'},policy:{auto_open:0,mode:'economy'},drafts:[],quota:{}},
+    syncView:noop,post:async(op,args)=>{
+      calls.push({op,args});
+      return {model:'sample',text:'answer'};
+    }});
+  load('protection.js',env);
+  $('chatModel').value='a';
+  $('compose').value='private';
+  await $('directSend').onclick();
+  $('compose').value='draft';
+  $('singleTask').checked=true;
+  $('singleTask').onchange();
+  assert.equal($('compose').value,'');
+  $('compose').value='isolated';
+  $('attachments').accept='.csv';
+  $('attachments').files=[{name:'input.csv',size:4,arrayBuffer:async()=>Buffer.from('x\n42')}];
+  $('attachments').onchange();
+  await $('directSend').onclick();
+  assert.equal(calls[1].args.messages.length,1);
+  assert(!calls[1].args.messages[0].includes('private'));
+  assert(calls[1].args.messages[0].includes('input.csv'));
+  assert.notEqual(calls[0].args.chat,calls[1].args.chat);
+  $('singleTask').checked=false;
+  $('singleTask').onchange();
+  assert.equal($('compose').value,'draft');
+}
+(async()=>{await testMerge();await testProtection();await testStandalone()})().catch(e=>{console.error(e);process.exitCode=1});

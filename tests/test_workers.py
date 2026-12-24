@@ -60,13 +60,16 @@ class Mock(http.server.BaseHTTPRequestHandler):
             status = 401
         if task == "rate":
             status = 429
+        if task.endswith("User request:\nReview offline transport"):
+            status=502
         if task == "redirect":
             status = 307
         text = data["model"] + " " + task
         result = {"model": data["model"], "choices": [{
             "message": {"content":text, "reasoning_content":"NEVER_RETURN"},
             "finish_reason":"length" if task=="limit" else "stop"}],
-            "usage":{"prompt_tokens":12, "completion_tokens":8, "total_tokens":20}}
+            "usage":{"prompt_tokens":12, "completion_tokens":8, "total_tokens":20,
+                     "completion_tokens_details":{"reasoning_tokens":5}}}
         self.send_response(status)
         if status == 307:
             self.send_header("Location","/other")
@@ -573,6 +576,9 @@ class Integration(unittest.TestCase):
             self.assertGreater(len(result["text"]),2156)
             self.assertIsNone(result["next_offset"])
             self.assertEqual(self.http.received[-1]["reasoning_effort"],"low")
+            self.assertEqual(result["requested_effort"],"low")
+            self.assertEqual(result["usage"]["reasoning_tokens"],5)
+            self.assertEqual(result["usage"]["total_tokens"],20)
             self.assertEqual(len(self.http.received),n+1)
             self.assertEqual(self.tool("route",steps=[dict(step,alias="a")])[0]["route"],"blocked")
             self.assertEqual(self.tool("models")["policy"]["quick"],1)
@@ -691,6 +697,17 @@ class Integration(unittest.TestCase):
         self.assertEqual([r["role"] for r in self.http.received[-1]["messages"]],["system","user","assistant","user"])
         self.assertNotIn(SECRET,json.dumps(result))
 
+
+    def test_28b_duplicate_automatic_report(self):
+        self.set_policy(mode="maximum")
+        try:
+            item=dict(self.batch_items(["identical"])[0],intent="auto")
+            item.pop("alias")
+            n=len(self.http.received)
+            self.tool("batch",tasks=[item,item],one_shot=True,fail=True)
+            self.assertEqual(len(self.http.received),n)
+        finally:
+            self.set_policy()
 
     def test_29_one_shot_batch(self):
         items=self.batch_items(["parallel left","parallel right"])
@@ -833,7 +850,37 @@ class Integration(unittest.TestCase):
             self.assertIn("1 start",result["literal_matches"][0]["context"])
             self.assertEqual(len(self.http.received),n+1)
             self.assertNotIn("recipient",result)
-            self.assertEqual(self.http.received[-1]["messages"][-1]["content"].count("special anchor"),2)
+            body=self.http.received[-1]["messages"][-1]["content"]
+            self.assertEqual(body.count("special anchor"),2)
+            self.assertTrue(body.endswith("User request:\n"+args["task"]))
+            # Reproduce host omission of optional chars after tool approval.
+            del args["chars"]
+            confirmed=self.tool("analyze",**args)
+            self.assertEqual(confirmed["status"],"completed")
+            self.assertEqual(len(self.http.received),n+2)
+            self.assertEqual(body,self.http.received[-1]["messages"][-1]["content"])
+        finally:
+            self.set_policy()
+
+    def test_37_no_resend_and_cooldown(self):
+        folder=self.path.parent/"inbox"/"a"
+        folder.mkdir(parents=True,exist_ok=True)
+        (folder/"offline.txt").write_text("--- start.py\n"+"public line\n"*1800)
+        self.set_policy(mode="economy")
+        try:
+            n=len(self.http.received)
+            step=dict(stage="review",intent="auto",access="staged",chars=4800)
+            target=self.tool("route",steps=[step])[0]["recipient"]
+            args=dict(step,task="Review offline transport",inputs=["offline.txt"],one_shot=True,recipient=target)
+            failure=self.tool("analyze",**args)
+            self.assertEqual(failure["status"],"failed")
+            self.assertEqual(failure["fallback"]["inputs"][0]["sample"],[[1,1]])
+            self.assertTrue(failure["released"])
+            self.assertEqual(self.tool("route",steps=[step])[0]["route"],"codex")
+            self.tool("analyze",fail=True,**args)
+            self.assertEqual(len(self.http.received),n+1)
+            self.assertEqual(self.tool("analyze",**dict(args,intent="external",task="Review again"))["status"],"completed")
+            self.assertEqual(self.tool("route",steps=[step])[0]["route"],"external")
         finally:
             self.set_policy()
 

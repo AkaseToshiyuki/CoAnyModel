@@ -58,7 +58,7 @@ def probe():
                     if data.get("id")==i:
                         return data.get("result") or {}
                 raise OSError("No quota response")
-        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.8"}},1)
+        rpc("initialize",{"clientInfo":{"name":"coanymodel-usage","version":"0.3.9"}},1)
         rpc("initialized",{})
         return rpc("account/rateLimits/read",{},2)
     finally:
