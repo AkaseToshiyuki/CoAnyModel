@@ -435,10 +435,12 @@ class Integration(unittest.TestCase):
             self.path.write_text(json.dumps(doc))
             self.tool("analyze",alias="a",task="reason")
             self.assertEqual(self.http.received[-1]["reasoning_effort"],"high")
+            self.assertEqual(self.http.received[-1]["max_tokens"],32768)
             self.tool("analyze",alias="b",task="default")
+            self.assertEqual(self.http.received[-1]["max_completion_tokens"],32768)
             self.assertNotIn("reasoning_effort",self.http.received[-1])
             for invalid in ({"max_parallel":0},{"max_parallel":33},{"reasoning_effort":"bad"},
-                            {"efforts":["low"]},{"max_output_tokens":512}):
+                            {"efforts":["low"]},{"max_output_tokens":512,"max_tokens":513}):
                 invalid_doc=json.loads(self.path.read_text())
                 invalid_doc["models"]["a"].update(invalid)
                 self.path.write_text(json.dumps(invalid_doc))
@@ -851,6 +853,10 @@ class Integration(unittest.TestCase):
             self.assertEqual(len(self.http.received),n+1)
             self.assertNotIn("recipient",result)
             body=self.http.received[-1]["messages"][-1]["content"]
+            instructions=self.http.received[-1]["messages"][0]["content"]
+            self.assertIn("Trace the observable harm",instructions)
+            self.assertIn("two short exact code substrings",instructions)
+            self.assertNotIn("Give one distinctive",instructions)
             self.assertEqual(body.count("special anchor"),2)
             self.assertTrue(body.endswith("User request:\n"+args["task"]))
             # Reproduce host omission of optional chars after tool approval.

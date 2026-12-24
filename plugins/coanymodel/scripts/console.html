@@ -76,7 +76,7 @@ nav{flex-wrap:wrap;row-gap:3px}.activeGuard{color:var(--green)}
 footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
 @media(max-width:460px){header>div{gap:7px}header button{padding:7px 8px}header .mark{display:none}}
 </style>
-<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.9</span><button type="button" class="push" id="language">English</button><button type="button" id="off"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span id="offText">关闭插件</span></button></div></header>
+<header><div><svg class="mark" viewBox="0 0 30 30" fill="none" stroke="#74dfc2" stroke-width="2.4"><path d="M6 15H10C16 15 14 6 21 6M10 15C16 15 14 24 21 24"/><circle cx="5" cy="15" r="3"/><circle cx="24" cy="6" r="3"/><circle cx="24" cy="24" r="3"/></svg><b>CoAnyModel</b><span class="hide">v0.3.10</span><button type="button" class="push" id="language">English</button><button type="button" id="off"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span id="offText">关闭插件</span></button></div></header>
 <main><div class="row"><h1>任务分工</h1><span id="state" class="tag"></span><small class="push" id="dirty" role="status"></small></div>
 <nav><button class="on">分配规则</button><button>模型与角色</button><button id="guardTab">保护对话</button><button>调用记录</button></nav>
 <section id="rules" class="grid">
@@ -136,7 +136,7 @@ footer{width:min(1080px,93%);margin:0 auto 24px;text-align:right}
 <label id="manualId" class="full">模型 ID<input required id="model" maxlength="256" placeholder="可手动填写" spellcheck="false"></label>
 <div class="meta full" id="metadata"></div>
 <label>上下文长度<input id="context" type="number" min="2" max="2147483647" placeholder="未返回，可填写"></label>
-<label>输出上限（Token）<input type="number" min="1" max="65536" required id="tokens" value="2048"></label>
+<label>输出上限（Token）<input type="number" min="1" max="65536" required id="tokens" value="32768"></label>
 <label>思考强度<select id="effort"></select></label>
 <label>最大并发<input type="number" id="modelLimit" min="1" max="32" placeholder="跟随全局"></label>
 <label class="full">请求超时（秒）<input id="timeout" type="number" min="1" max="600" placeholder="自动"><small>留空时自动分工按输入长度等待 180、300 或 420 秒。</small></label>
@@ -156,9 +156,12 @@ const levels={none:'关闭',minimal:'最低',low:'低',medium:'中',high:'高',x
 function say(s,persist=false){$('notice').textContent=s;$('notice').hidden=false;clearTimeout(timer);if(!persist)timer=setTimeout(()=>$('notice').hidden=true,3400)}
 /* locale */
 /* transport */
-function efforts(select,m,value){
+function allowedEfforts(m){
   const all=Object.keys(levels);
-  const allowed=m.efforts??(m.host==='api.deepseek.com'?['none','low','high','max']:m.host==='openrouter.ai'?all:all.slice(0,-1));
+  return m.efforts??(m.host==='api.deepseek.com'?['none','low','high','max']:m.host==='openrouter.ai'?all:all.slice(0,-1));
+}
+function efforts(select,m,value){
+  const allowed=allowedEfforts(m);
   const label=m.default_effort?'默认 · '+levels[m.default_effort]:'模型默认';
   options(select,[['auto',label],...allowed.map(v=>[v,levels[v]+' · '+v])],allowed.includes(value)?value:'auto');
   select.disabled=!allowed.length;

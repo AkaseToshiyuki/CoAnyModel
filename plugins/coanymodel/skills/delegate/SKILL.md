@@ -1,6 +1,6 @@
 ---
 name: delegate
-description: Route CoAnyModel tasks, configure models, inspect usage and save handoffs. Use for CoAnyModel, 智能节流, 外部模型分工 and routing hook requests.
+description: Configure CoAnyModel, inspect usage, save handoffs and plan manual delegation. Automatic plans in the prompt hook are self-contained.
 ---
 
 Keep approvals, local-only restrictions, fixed stages and recipient checks. Never request keys or copy files automatically. Questions, previews and settings do not authorize inference. Use worker_models or worker_usage for diagnostics and coanymodel_setup only on request.

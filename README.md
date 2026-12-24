@@ -1,10 +1,16 @@
-# CoAnyModel 0.3.9
+# CoAnyModel 0.3.10
 
 **English** · [简体中文](README.zh-CN.md)　|　[MITNC-1.0](LICENSE)
 
 CoAnyModel is a Codex plugin for Windows, Linux and macOS for delegating text tasks to OpenAI-compatible Chat Completions APIs. Assign a model to a workflow stage or use local rules to route large staged inputs. Codex keeps control of files, commands, verification and delivery. The plugin uses MCP tools and works independently of DSH.
 
 ![CoAnyModel routing dashboard with a simulated model](docs/en.png)
+
+## New installation defaults
+
+Economy starts with adaptive effort, a 4,000-character threshold, four concurrent requests and no daily cap. The 32,768-token output budget may include reasoning tokens.
+
+The editor and setup script recognize `DeepSeek-V4.1-Flash-1214`, `DeepSeek-1214`, `DeepSeek1214` and the gateway ID `DeepSeek-Flash`. New connections use a High ceiling, four concurrent requests and automatic timeouts. Economy selects Low, Medium or High within the levels supported by the endpoint. If no context length is reported, the preset suggests 481,280 from the tested deployment. Adjust it to your server’s capacity. Upgrades preserve saved modes and model settings.
 
 ## Named external subagents
 
@@ -39,11 +45,11 @@ Open **CoAnyModel** in the Codex sidebar. If the panel does not load, save your 
 1. Choose **Models & roles → Manage models & keys**. The first model form opens automatically in your browser. For additional models, choose **Add model**. Check the status under the button in Codex.
 2. Choose DeepSeek, Qwen, Kimi, OpenRouter, local vLLM or a custom base URL. Include the version path when needed, for example `http://127.0.0.1:8000/v1`. Enter the API key. Unauthenticated loopback endpoints can leave it blank.
 3. The editor requests `GET /models` from that base URL. Select a model or enter its ID manually. It reads the name, context window, output limit and reasoning levels when available. You can fill in missing context lengths or refresh existing entries with **Edit → Detect again**. Discovery sends no inference request.
-4. Choose a model when multiple results are returned. Valid edits save automatically. Return to the sidebar to assign roles. In manual mode the first model is assigned to all four roles.
+4. Choose a model when multiple results are returned. Valid edits save automatically. Return to the sidebar to assign roles. The first model is assigned to all four roles. Mode, stage rules and approval determine whether a request is sent.
 
-**Reasoning effort** defaults to the provider setting and adds no extra parameter. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
+**Reasoning effort** uses the provider setting unless a preset or user choice applies. Manual choices use `reasoning_effort` on compatible servers, the [DeepSeek thinking controls](https://api-docs.deepseek.com/guides/thinking_mode/) or [OpenRouter reasoning](https://openrouter.ai/docs/guides/best-practices/reasoning-tokens). For endpoints that omit capability data, check support before setting a level. A provider can reject or ignore unsupported values.
 
-**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess batch items wait for capacity. Single requests report busy immediately. Leave the daily cap empty for unlimited calls (the default). Set a positive number to enforce a cap. Clear an existing cap to remove it. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 2,048 tokens.
+**Concurrency** is shared across local sessions for the same OS user. Set a global limit from 1 to 32 on the Routing tab, then optionally set a second limit per alias. The default is four total. Excess batch items wait for capacity. Single requests report busy immediately. Leave the daily cap empty for unlimited calls (the default). Set a positive number to enforce a cap. Clear an existing cap to remove it. Zero pauses inference. The editor distinguishes provider output capacity from the per-request output cap, which defaults to 32,768 tokens or less when the provider declares a smaller output or context limit.
 
 The sidebar syncs settings on focus and checks for changes every six seconds while visible. If two windows update the same field concurrently, the first write wins and the other window shows a conflict.
 
@@ -66,7 +72,8 @@ For a real request, replace `local1` with your alias. Your provider may charge f
 
 ## Economy and quota handoff
 
-- **Automatic local statistics in chat**. Try `Count distinct values in the order_id column of orders.tsv` or `Count JUnit tests in suite.xml`. In Economy without external pins the hook can read one explicitly named flat UTF-8 file of up to 480,000 bytes in the current working directory. Quote the field name or identify one column. Quote a literal for log matches. Only fixed labels and numeric facts enter the chat. Native chat still consumes usage.
+- **Automatic local statistics in chat**. Try `Count distinct values in the order_id column of orders.tsv` or `Count JUnit tests in suite.xml`. In Economy without external pins the hook can read one explicitly named flat UTF-8 file of up to 480,000 bytes in the current working directory. Quote the field name or identify one column. Quote a literal for log matches. The statistics contain only fixed labels and numeric values. Native chat still consumes usage.
+- **Exact log lookup**. In the analyst’s configured inbox, try `In events.log find the only matching line with state=timeout, return seq, node, status.` The hook returns only requested numeric fields, HTTP status codes or node names like zone-8. Duplicate matches, repeated fields and unsupported values require a local check.
 - **Adaptive effort** uses local rules on short instructions. Summaries prefer Low, cross-file analysis and root cause diagnosis prefer Medium, and race conditions, deadlocks and deep reviews prefer High. The model setting caps the level. Provider defaults, manually disabled reasoning, explicit assignments and Intensive mode retain their settings. Automatic selection never disables reasoning. By stage lowers only summaries, logs, research and writing. Use model setting keeps the selected level.
 - **Prefix reuse** places staged data in its original order before the variable instruction. Requests with the same model, effort and role may benefit from the provider’s prefix cache. The plugin returns compact evidence from the submitted snapshot, including matching record IDs.
 - **Failure handling** avoids automatic retries. Timeouts, network errors and HTTP 408, 429 or 5xx pause automatic Economy dispatch for that alias for 45, 90 or 180 seconds based on the last consecutive failures in three minutes. Success clears the pause. A failed job may include partial line ranges for a targeted local check. Explicit assignments and pins still follow their existing rules.
@@ -78,7 +85,7 @@ The Economy hook looks for reviews, diagnostics, evidence extraction, summaries,
 
 When the working directory is the configured inbox and the request names one file (4,096–115,000 bytes), Economy can scan it locally for repeated patterns. It groups similar log lines, prose and repeated patch sections. A small index of outliers and representative line numbers helps Codex inspect the file in one local read. This index contains no source text, is never saved and is only a sample. A targeted review asking how or whether a specific behaviour occurs stays local. A full review bypasses sampling. No external request or approval is needed for the index.
 
-For eligible work the prompt hook plans locally and provides the configured recipient. An authorized one-shot task can go straight to `worker_analyze` with normal approval. The server rejects a changed recipient and checks permissions, limits and actual file lengths again. The hook itself never calls a model. Automatic one-shot results can include small source windows for unique matches and mark ambiguous ones. Inspect material gaps before relying on the report.
+For eligible work the prompt hook plans locally and provides the configured recipient. An authorized one-shot task can go straight to `worker_analyze` with normal approval. The server rejects a changed recipient and checks permissions, limits and actual file lengths again. The hook itself never calls a model. In Economy without external pins, the hook supplies the tool binding, arguments and wait guidance together. Compatible hosts can skip separate tool discovery and skill reads. Waiting longer for the tool does not change the API timeout. Large reviews request evidence for both trigger and effect. Repeated quotes remain marked ambiguous, with up to three candidate sites in one file. Check outstanding gaps together.
 
 Route large files by inbox filename before loading them into Codex. The worker can return the first matching line for short backtick quotes in the submitted snapshot. Check disputed details and tests independently. Exact text matches do not establish a conclusion. The preview uses metadata only. The actual task determines adaptive effort at dispatch. Requested effort and provider-reported reasoning tokens are shown in usage. Reasoning tokens are included in the completion total.
 

@@ -30,21 +30,31 @@ function metadata(){
 }
 function updateModel(reset=true){
   const m=metadata(),id=$('model').value.trim();
+  const preset=!editing && data.profile1214 && new RegExp(data.profile1214.pattern,'i').test(id)
+    ?data.profile1214:null;
   const desc=[];
+  if(preset)desc.push(tr('DeepSeek 1214 预设'));
   if(m.display_name && m.display_name!==id)desc.push(m.display_name);
   if(m.context_length)desc.push('上下文 '+m.context_length.toLocaleString());
   if(m.max_output_tokens)desc.push('最大输出 '+m.max_output_tokens.toLocaleString());
   if(m.efforts?.length===0)desc.push('接口未开放思考强度');
   $('metadata').textContent=desc.join('  ·  ');
   if(reset){
-    $('context').value=m.context_length??'';
+    $('context').value=m.context_length??preset?.context_length??'';
     delete $('context').dataset.manual;
   }
-  const max=Math.min(65536,m.max_output_tokens||65536,(m.context_length||2147483647)-1);
+  const context=Number($('context').value)||m.context_length;
+  const max=Math.min(65536,m.max_output_tokens||65536,(context||2147483647)-1);
   $('tokens').max=Math.max(1,max);
-  if(reset && !editing && (!$('tokens').dataset.changed || Number($('tokens').value)>max))
-    $('tokens').value=Math.min(max,2048);
-  const level=$('effort').value||editing?.reasoning_effort;
+  if(!editing && !$('tokens').dataset.changed)
+    $('tokens').value=Math.min(max,data.defaultOutput);
+  if(!editing && !$('modelLimit').dataset.changed)
+    $('modelLimit').value=preset?.max_parallel??'';
+  let level=$('effort').value||editing?.reasoning_effort;
+  if(!editing && !$('effort').dataset.changed){
+    const allowed=allowedEfforts({...m,host:host()});
+    level=preset?.effort_order.find(x=>allowed.includes(x))||'auto';
+  }
   efforts($('effort'),{...m,host:host()},level);
   if(!editing && (!$('alias').value || $('alias').value===generated)){
     let name=id.toLowerCase().replace(/[^a-z0-9_-]+/g,'-').replace(/^[^a-z]+/,'').slice(0,42);
@@ -129,8 +139,9 @@ async function openEditor(m){
   $('provider').selectedIndex=idx<0?5:idx;
   $('key').placeholder=m?'留空沿用原密钥':'本机免鉴权可留空';
   $('alias').value=m?.alias||'';$('model').value=m?.model||'';
-  delete $('tokens').dataset.changed;
-  $('tokens').value=m?.max_tokens||2048;$('field').value=m?.token_field||'max_tokens';
+  for(const field of ['tokens','effort','modelLimit'])delete $(field).dataset.changed;
+  delete $('context').dataset.manual;
+  $('tokens').value=m?.max_tokens||data.defaultOutput;$('field').value=m?.token_field||'max_tokens';
   $('modelLimit').value=m?.max_parallel??'';
   $('timeout').value=m?.timeout??'';
   updateModel();
@@ -209,7 +220,9 @@ async function closeEditor(){
 }
 function bindControls(){
   document.querySelectorAll('.add').forEach(b=>b.onclick=()=>openEditor());
-  $('context').oninput=()=>{$('context').dataset.manual='yes'};
+  $('context').oninput=()=>{$('context').dataset.manual='yes';updateModel(false)};
+  $('effort').onchange=()=>{$('effort').dataset.changed='yes'};
+  $('modelLimit').oninput=()=>{$('modelLimit').dataset.changed='yes'};
   $('tokens').oninput=()=>{$('tokens').dataset.changed='yes'};
   $('provider').onchange=()=>{
     $('base').value=bases[$('provider').selectedIndex];
@@ -227,7 +240,7 @@ function bindControls(){
     updateModel();
     if(!$('picked').value)$('model').focus();
   };
-  $('model').oninput=()=>updateModel();
+  $('model').oninput=()=>updateModel(!$('context').dataset.manual);
   $('modelForm').oninput=queueModel;
   $('modelForm').onchange=queueModel;
   $('modal').oncancel=e=>{e.preventDefault();closeEditor()};

@@ -1,4 +1,4 @@
-"""Bounded local reductions. Outputs have fixed keys and numeric values only."""
+"""Bounded local reductions. Outputs have fixed keys and type-checked values."""
 import csv
 from collections import Counter
 from decimal import Decimal, localcontext
@@ -161,10 +161,54 @@ def literal(text,term):
     return out
 
 
+# A unique logfmt record can answer a narrow projection without returning
+# the line, arbitrary values or surrounding records as hook instructions.
+LOG_SELECT = re.compile(
+    r"(?:唯一一条|唯一命中|精确匹配|only matching|unique (?:line|record))"
+    r"(?:\s|包含|含有|日志|记录|的|with|containing|for|line|record|[“\x22`]){0,24}(?<![a-zA-Z0-9_.-])([a-zA-Z_][\w.-]{0,31}=[a-zA-Z0-9_.:-]{1,64})(?![\w.:-])"
+    r"(?:\s|[”\x22`，,]|日志|记录|的|原样|仅|只|line|record){0,16}(?:返回|列出|输出|return|show)\s*"
+    r"([a-zA-Z_]+(?:\s*[,、，]\s*[a-zA-Z_]+){0,5})\s*(?:[。.!！]|$)",re.I)
+LOG_NUMBER = re.compile(r"[0-9]{1,12}")
+LOG_FIELDS = dict.fromkeys(("seq","rev","pid","port","retries","duration_ms","latency_ms","line"),LOG_NUMBER)
+LOG_FIELDS.update(status=re.compile("[1-5][0-9]{2}"),node=re.compile("[a-zA-Z]{2,12}-[0-9]{1,6}"))
+
+
+def log_selection(prompt):
+    if not rt.exact_lookup(prompt) or re.search(r"正则|忽略大小写|排除|不包含|不要返回|regex|ignore case|except|without",prompt,re.I):
+        return None
+    match=LOG_SELECT.search(prompt)
+    if not match or prompt.count("=")!=1:
+        return None
+    fields=re.split(r"\s*[,、，]\s*",match[2])
+    if len(set(fields))!=len(fields) or not all(k in LOG_FIELDS for k in fields):
+        return None
+    return match[1],fields
+
+
+def project_log(text,selector):
+    term,fields=selector
+    hits=[line for line in text.splitlines() if term in line]
+    if len(hits)!=1 or len(hits[0])>2048 or any(c in hits[0] for c in ('"',"'","\\")):
+        return {}
+    parts=hits[0].split()
+    if term not in parts:
+        return {}
+    record={}
+    for part in parts:
+        if "=" in part:
+            k,_,v=part.partition("=")
+            if k in record:
+                return {}
+            record[k]=v
+    if not all(LOG_FIELDS[k].fullmatch(record.get(k,"")) for k in fields):
+        return {}
+    return {k:record[k] for k in fields}
+
+
 def hint(prompt,cwd,p,models,routes):
     if not isinstance(prompt,str) or not 0<len(prompt)<=2048 or not isinstance(cwd,str) or not cwd:
         return ""
-    if NO_READ.search(prompt) or SKIP.search(prompt) or not METRIC.search(NAME.sub(" ",prompt)):
+    if NO_READ.search(prompt) or SKIP.search(prompt):
         return ""
     names=list(dict.fromkeys(NAME.findall(prompt)))
     if len(names)!=1 or len(names[0])>180:
@@ -173,8 +217,10 @@ def hint(prompt,cwd,p,models,routes):
     if not folder.is_absolute() or ".." in folder.parts:
         return ""
     # Inspect only one explicitly named, flat file in the active directory.
-    # Require both a metric and an unambiguous selector before opening it.
-    if not selection(Path(names[0]).suffix.lower(),prompt):
+    # Require a scoped metric or a typed inbox projection before opening it.
+    ext=Path(names[0]).suffix.lower()
+    projection=log_selection(prompt) if ext==".log" and folder.parent==rt.ROOT/"inbox" else None
+    if not projection and not (METRIC.search(NAME.sub(" ",prompt)) and selection(ext,prompt)):
         return ""
     if folder.parent==rt.ROOT/"inbox" and (folder.name not in models or routes.get("analyst")!=folder.name):
         return ""
@@ -184,12 +230,15 @@ def hint(prompt,cwd,p,models,routes):
     try:
         blocks=[]
         read_blocks(folder,names,blocks,MAX_BYTES)
-        result=reduce_text(blocks[0]["text"],Path(names[0]).suffix.lower(),prompt)
+        text=blocks[0]["text"]
+        result=project_log(text,projection) if projection else reduce_text(text,ext,prompt)
     except (ValueError,OSError,rt.Problem,StopIteration,csv.Error,ET.ParseError,RecursionError,ArithmeticError):
         return ""
     if not result:
         return ""
     data=" ".join(k+"="+str(v) for k,v in result.items())
+    if projection:
+        return f"Local unique full-file match. Requested fields only: {data}\nAnswer directly if sufficient. No delegation."
     scope=("JUnit testcase" if "tests" in result else "case-sensitive literal" if "matching_lines" in result
            else "named field, excluding empty/null")
     return f"Local full-file stats ({scope}): {data}\nAnswer directly if sufficient. No delegation."

@@ -39,7 +39,7 @@ JOBS = {}
 PAGES = {}
 ACTIVE = {"queued", "running", "cancelling"}
 STOPPING = False
-VERSION="0.3.9"
+VERSION="0.3.10"
 RELOAD="CoAnyModel 已更新，请重启 Codex 加载新版。Restart Codex to reload CoAnyModel."
 
 
@@ -104,7 +104,7 @@ def validate(doc):
             check(isinstance(m["key_file"], str) and NAME.fullmatch(m["key_file"]), "Invalid key_file")
         check(m.get("token_field", "max_tokens") in ("max_tokens", "max_completion_tokens"),
               "Invalid token_field")
-        for k, default, hi in (("timeout",120,600), ("max_tokens",2048,65536), ("max_parallel",32,32)):
+        for k, default, hi in (("timeout",120,600), ("max_tokens",catalog.DEFAULT_OUTPUT,65536), ("max_parallel",32,32)):
             check(type(m.get(k,default)) is int and 1 <= m.get(k,default) <= hi, "Invalid " + k)
         catalog.validate(m,host)
     for role, alias in routes.items():
@@ -138,7 +138,7 @@ def inventory():
         result.append(dict(alias=alias, model=m["model"], host=endpoint(m["base_url"]).hostname,
                            credentials=state, max_parallel=m.get("max_parallel"), timeout=m.get("timeout"),
                            reasoning_effort=m.get("reasoning_effort","auto"),
-                           max_tokens=m.get("max_tokens",2048), token_field=m.get("token_field","max_tokens"),
+                           max_tokens=catalog.output_limit(m), token_field=m.get("token_field","max_tokens"),
                            **{k:m[k] for k in catalog.FIELDS if k in m}))
     return dict(models=result,routes=routes,policy=policy,config=str(CONFIG),network_checked=False,
                 version=VERSION,needs_reload=outdated())
@@ -183,7 +183,7 @@ def infer(req):
     m = req["settings"]
     url = endpoint(m["base_url"])
     body = {"model":m["model"], "messages":req["messages"], "stream":False,
-            m.get("token_field","max_tokens"):m.get("max_tokens",2048)}
+            m.get("token_field","max_tokens"):catalog.output_limit(m)}
     body.update(catalog.thinking(m,url.hostname))
     headers = {"Content-Type":"application/json","Accept":"application/json"}
     if req["token"]:
@@ -456,7 +456,10 @@ def prepare(args, prior=None, session=""):
         check(step["chars"]>=policy["threshold"],"Staged input below economy threshold")
     compact=policy["mode"] in ("economy","maximum") and step.get("intent","auto")=="auto" and not prior
     if compact and sources:
-        history[0]["content"]+=economy.REPORT if indexed else economy.GUIDANCE
+        guidance=economy.GUIDANCE
+        if indexed:
+            guidance=economy.REVIEW_REPORT if step["stage"]=="review" else economy.REPORT
+        history[0]["content"]+=guidance
     task=economy.request(attached,task) if indexed else task+attached
     messages = history + [{"role":"user","content":task}]
     size=sum(len(x["content"]) for x in messages)

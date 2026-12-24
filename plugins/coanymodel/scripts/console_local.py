@@ -48,7 +48,8 @@ def snapshot():
     state["unavailable"]=protection.unavailable(models,policy,usage) if models else "没有可用的模型或密钥"
     if state["unavailable"]:
         state["active"]=False
-    data.update(language=language(),quota=state,drafts=protection.drafts(),stages=rt.STAGES,
+    data.update(profile1214=catalog.PROFILE_1214,defaultOutput=catalog.DEFAULT_OUTPUT,
+                language=language(),quota=state,drafts=protection.drafts(),stages=rt.STAGES,
                 roles=list(worker.ROLES),today=usage,recent=rt.recent(),
                 revision=revision(),inbox=str(rt.ROOT/"inbox"))
     return data

@@ -1,5 +1,6 @@
 // Keep field values and selections in place when switching the interface language.
 const en={
+'DeepSeek 1214 预设':'DeepSeek 1214 preset',
 '独立任务':'Standalone task','只发本次任务与所选文件，不带对话历史。':'Send only this task and the selected files, without chat history.',
 '选择文件（最多 8 个 UTF-8 文本文件）':'Select up to 8 UTF-8 text files','清空文件':'Clear files',
 '请选择最多 8 个不同的 UTF-8 文本文件，合计不超过 480 KB。':'Select up to 8 distinct UTF-8 text files, 480 KB total.',

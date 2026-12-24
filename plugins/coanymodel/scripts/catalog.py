@@ -10,6 +10,36 @@ FIELDS = {"display_name", "context_length", "max_output_tokens", "efforts", "def
 MAX_BYTES = 8 * 1024 * 1024
 
 
+# New connection defaults only. Match the tested gateway ID and exact 1214
+# names, never a provider hostname, user alias or arbitrary display name.
+DEFAULT_OUTPUT=32768
+PROFILE_1214 = dict(
+    pattern=r"^(?:[^/]+/)?deepseek(?:[-_]flash|[-_]?(?:(?:v4[.]1[-_])?flash[-_])?1214)$",
+    context_length=481280, max_parallel=4,
+    effort_order=["high","medium","low"])
+
+
+def output_limit(model):
+    if "max_tokens" in model:
+        return model["max_tokens"]
+    return min(DEFAULT_OUTPUT,model.get("max_output_tokens",DEFAULT_OUTPUT),
+               model.get("context_length",DEFAULT_OUTPUT+1)-1)
+
+
+def new_defaults(host, model):
+    profile=PROFILE_1214 if re.fullmatch(PROFILE_1214["pattern"],model["model"],re.I) else {}
+    context=model.get("context_length",profile.get("context_length"))
+    result=dict(max_tokens=output_limit(model))
+    if profile:
+        levels=supported(host,model)
+        result.update(max_parallel=profile["max_parallel"],context_length=context)
+        for effort in profile["effort_order"]:
+            if effort in levels:
+                result["reasoning_effort"]=effort
+                break
+    return result
+
+
 def endpoint(base):
     check(isinstance(base, str) and 0 < len(base) < 2048
           and not re.search(r"[\s\\?#@]", base), "Invalid base_url")
@@ -55,8 +85,8 @@ def validate(m, host):
     check(m.get("default_effort","auto") in ("auto", *LEVELS), "默认档位无效")
     effort = m.get("reasoning_effort","auto")
     check(effort=="auto" or effort in supported(host,m), "请选择模型支持的思考强度")
-    check(m.get("max_tokens",2048) <= m.get("max_output_tokens",2**31-1), "输出上限超过模型限制")
-    check(m.get("max_tokens",2048) < m.get("context_length",2**31-1), "输出上限需小于上下文长度")
+    check(1 <= output_limit(m) <= m.get("max_output_tokens",2**31-1), "输出上限超过模型限制")
+    check(output_limit(m) < m.get("context_length",2**31-1), "输出上限需小于上下文长度")
 
 
 def thinking(m, host):

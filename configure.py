@@ -63,14 +63,25 @@ def main():
         settings.update(entries[int(model)-1])
     else:
         settings.update(next((m for m in entries if m["model"]==model),{"model":model}))
-    settings["max_tokens"]=min(2048,settings.get("max_output_tokens",65536),settings.get("context_length",65536)-1)
+    initial=catalog.new_defaults(u.hostname,settings)
+    previous=models.get(alias)
+    if previous and previous["model"]==settings["model"] and previous["base_url"].rstrip("/")==base.rstrip("/"):
+        initial={k:previous[k] for k in ("max_tokens","timeout","token_field","max_parallel","reasoning_effort","context_length") if k in previous}
+    elif "max_parallel" in initial:
+        print("DeepSeek 1214 预设 · 上下文",initial["context_length"],"输出上限",initial["max_tokens"])
+    settings.update(initial)
     levels=catalog.supported(u.hostname,settings)
     if levels:
-        level=input("思考强度，回车使用模型默认值 ("+", ".join(levels)+") > ").strip()
-        if level:
+        default_level=settings.get("reasoning_effort","auto")
+        level=input("思考强度，回车保留 "+default_level+" (auto, "+", ".join(levels)+") > ").strip()
+        if level=="auto":
+            settings.pop("reasoning_effort",None)
+        elif level:
             settings["reasoning_effort"]=level
-    cap=input("最大并发 1–32，留空跟随全局 > ").strip()
-    if cap:
+    cap=input("最大并发 1–32，回车保留 "+str(settings.get("max_parallel","全局"))+"，输入 auto 跟随全局 > ").strip()
+    if cap=="auto":
+        settings.pop("max_parallel",None)
+    elif cap:
         if not cap.isdecimal() or len(cap)>2:
             raise SystemExit("并发数无效")
         settings["max_parallel"]=int(cap)

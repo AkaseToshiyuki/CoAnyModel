@@ -28,7 +28,7 @@ STAGES = {
 }
 DEFAULT_RULES = {s:("codex" if s in ("plan","verify","final") else "auto") for s in STAGES}
 MAX_RULES={s:("codex" if s=="plan" else "auto") for s in STAGES}
-DEFAULT = dict(mode="manual", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1,
+DEFAULT = dict(mode="economy", rules=DEFAULT_RULES, daily_limit=None, threshold=4000, parallel=4, quick=1, warn_at=90, auto_open=1,
                protection=1, protect5=5, protect7=2)
 LEVELS = ("small","standard","bulk","complex","exact")
 ACCESS = ("restricted","staged","shareable")

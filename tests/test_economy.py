@@ -639,6 +639,89 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(rt.named_stage("核对结果 memo.txt"),"verify")
         self.assertFalse(rt.DB.exists())
 
+    def test_new_connection_defaults(self):
+        from catalog import new_defaults, output_limit
+        m,r,p=server.validate({"models":{}})
+        self.assertEqual((p["mode"],p["quick"],p["threshold"],p["parallel"],p["daily_limit"]),
+                         ("economy",1,4000,4,None))
+        for mode in ("off","manual","intensive","maximum"):
+            self.assertEqual(rt.policy({"mode":mode},m)["mode"],mode)
+        def setup(model,**opts):
+            return new_defaults("localhost",dict(model=model,**opts))
+        for name in ("DeepSeek-Flash","DeepSeek1214","DeepSeek-V4.1-Flash-1214","provider/DeepSeek-1214"):
+            self.assertEqual(setup(name),dict(reasoning_effort="high",max_tokens=32768,
+                                              max_parallel=4,context_length=481280))
+        for name in ("other","DeepSeek-Flash-X","deepseek-chat","not-deepseek1214"):
+            self.assertEqual(setup(name),dict(max_tokens=32768))
+        self.assertEqual(setup("DeepSeek-Flash",context_length=8192,max_output_tokens=1024,
+                               efforts=["none","medium"]),dict(context_length=8192,max_tokens=1024,
+                               max_parallel=4,reasoning_effort="medium"))
+        self.assertNotIn("reasoning_effort",setup("DeepSeek-Flash",efforts=[]))
+        self.assertEqual(output_limit({"max_tokens":64000}),64000)
+        self.assertEqual(output_limit({"context_length":16384}),16383)
+        self.assertEqual(output_limit({"max_output_tokens":2048}),2048)
+
+    def test_direct_economy_hint(self):
+        m,r,p=server.config()
+        folder=rt.ROOT/"inbox"/"sample"
+        quota.io.save(folder/"plan.txt","data"*5000)
+        msg=hook.routing_message("总结 plan.txt",p,m,r,str(folder))
+        for part in ("tools.mcp__coanymodel__worker_analyze","one_shot=true","Keep normal approval",
+                     "yield_time_ms","Wait only if pending","Never resend","recipient="):
+            self.assertIn(part,msg)
+        for part in ("plan.txt","worker_route","SKILL.md","data"*40):
+            self.assertNotIn(part,msg)
+        for mode in ("manual","maximum","intensive","off"):
+            plan=hook.routing_message("总结 plan.txt",dict(p,mode=mode),m,r,str(folder))
+            self.assertNotIn("yield_time_ms",plan)
+        self.assertFalse(rt.DB.exists())
+
+    def test_unique_log_fields(self):
+        m,r,p=server.config()
+        folder=rt.ROOT/"inbox"/"sample"
+        req="events.log 提取唯一一条包含 state=timeout 的记录，原样返回 seq、node、status。"
+        row="seq=0041 node=zone-8 state=timeout status=504 secret=PRIVATE"
+        def answer(body,task=req):
+            quota.io.save(folder/"events.log",body)
+            return hook.routing_message(task,p,m,r,str(folder))
+        result=answer("header\n"+row+"\n")
+        self.assertIn("seq=0041 node=zone-8 status=504",result)
+        self.assertNotIn("PRIVATE",result)
+        self.assertNotIn("state=",result)
+        self.assertIn("status=504",answer(row,"Find the only matching line with state=timeout, return status. events.log"))
+        for body in (row+"\n"+row, row+" status=500",row.replace("zone-8","PRIVATE"),
+                     row.replace("state=","mystate="),row.replace("504","504!"),"no match"):
+            self.assertNotIn("seq=",answer(body))
+        with patch.object(server,"read_blocks",side_effect=AssertionError):
+            for task in (req.replace("status","secret"),"不要读 "+req,"仅预演 "+req,
+                         req.replace("包含","不包含"),"../"+req,req+" second.log",
+                         req.replace("state=timeout","state=timeout region=eu")):
+                self.assertNotIn("seq=",hook.routing_message(task,p,m,r,str(folder)))
+            self.assertNotIn("seq=",hook.routing_message(req,p,m,r,str(self.home)))
+        self.assertFalse(rt.DB.exists())
+
+    def test_duplicate_review_sites_and_total_budget(self):
+        text=("function first(){\nif (busy) return;\npost(a);\n}\n"+"// gap\n"*20+
+              "function second(){\nif (busy) return;\npost(b);\n}\n")
+        blocks=[dict(name="a.js",text=text)]
+        hits=economy.evidence("See `if (busy) return;` and `post(b);`",blocks)
+        economy.contextualize(hits,blocks,review=True)
+        self.assertTrue(hits[0]["ambiguous"])
+        contexts='\n'.join(h.get("context","") for h in hits)
+        for piece in ("post(a);","post(b);","2 if (busy)","26 if (busy)"):
+            self.assertEqual(contexts.count(piece),1)
+        for sources in ([dict(name="a.js",text=text*2)],blocks+[dict(name="b.js",text=text)]):
+            hits=economy.evidence("`if (busy) return;`",sources)
+            economy.contextualize(hits,sources,review=True)
+            self.assertTrue(hits[0]["ambiguous"])
+            self.assertNotIn("context",hits[0])
+        parts=["anchor_%s"%k for k in range(6)]
+        sources=[dict(name="b.js",text="\n".join(k+"\n"+("if (ok) return;"+'x'*100+"\n")*20 for k in parts))]
+        hits=economy.evidence(" ".join("`"+k+"`" for k in parts),sources)
+        economy.contextualize(hits,sources,review=True)
+        self.assertEqual(len(hits),6)
+        self.assertLessEqual(sum(len(h["context"]) for h in hits),3200)
+
     def test_review_edges(self):
         text=("function launch(x){\n  if (await ready()) return;\n"+"// comment\n"*5+
               "  queued=true;\n}\n"+"\n"*32+"launch(job);\nif (!ok) return;")
