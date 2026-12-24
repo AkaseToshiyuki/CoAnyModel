@@ -12,12 +12,12 @@ import open_panel
 import protection
 
 HERE=Path(__file__).resolve().parent
-# A new card can be served by an older MCP process in an existing thread.
-# Keep the advertised URI stable across releases, including same-version hotfixes.
-URI="ui://coanymodel/console-v3.html"
+# v3 may be cached as a scriptless restart notice. Keep old cards readable,
+# but give new cards a clean cache key, stable across compatible upgrades.
+URI="ui://coanymodel/console-v4.html"
 RESOURCE_URIS=frozenset({URI} | {
     "ui://coanymodel/console-v"+suffix+".html"
-    for suffix in ("032","033","034","034b","035","036","036b")
+    for suffix in ("3","032","033","034","034b","035","036","036b")
 })
 MIME="text/html;profile=mcp-app"
 ICON={"mimeType":"image/svg+xml","src":"data:image/svg+xml;base64,"+
@@ -27,6 +27,7 @@ COMMON={"type":"object","additionalProperties":False}
 META={"ui":{"visibility":["app"]}}
 FORM={"revision":{"type":"string"},"routes":{"type":"object"},"policy":{"type":"object"}}
 LOCK=threading.Lock()
+EDITOR_LOCK=threading.Lock()
 last_launch=0
 last_editor=None
 
@@ -117,17 +118,18 @@ def call(name,args):
             op="direct" if name=="coanymodel_direct" else "draft"
             result=local.direct_action(op,args)
             return {"content":[{"type":"text","text":"CoAnyModel"}],"structuredContent":result}
+        if name=="coanymodel_setup":
+            with EDITOR_LOCK:
+                state=launch_editor()
+            summary=("浏览器已打开模型设置，更改将自动同步。" if state=="ready" else
+                         "未收到浏览器确认。请检查浏览器，或运行 console.py。")
+            return {"content":[{"type":"text","text":summary}],"structuredContent":{"state":state}}
         with LOCK:
             if name=="coanymodel_save":
                 if set(args)=={"language"}:
                     result=local.action({"op":"language",**args})
                     return {"content":[{"type":"text","text":"CoAnyModel"}],"structuredContent":result}
                 rt.check(set(FORM)<=set(args) and "language" not in args,"Invalid settings")
-            if name=="coanymodel_setup":
-                state=launch_editor()
-                summary=("浏览器已打开模型设置，更改将自动同步。" if state=="ready" else
-                         "未收到浏览器确认。请检查浏览器，或运行 console.py。")
-                return {"content":[{"type":"text","text":summary}],"structuredContent":{"state":state}}
             op={"dashboard":"read","coanymodel_save":"policy","coanymodel_preview":"preview"}[name]
             if op=="preview":
                 open_panel.received()

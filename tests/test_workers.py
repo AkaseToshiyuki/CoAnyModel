@@ -357,7 +357,7 @@ class Integration(unittest.TestCase):
         meta=entry["_meta"]
         self.assertEqual([x["type"] for x in meta["openai/ui"]["entrypoints"]],["global","thread"])
         uri=meta["ui"]["resourceUri"]
-        self.assertEqual(uri,"ui://coanymodel/console-v3.html")
+        self.assertEqual(uri,"ui://coanymodel/console-v4.html")
         if CODEX:
             result=self.rpc("mcpServer/resource/read",dict(server="coanymodel",uri=uri,threadId=self.tid))
             out=self.rpc("mcpServer/tool/call",dict(threadId=self.tid,server="coanymodel",tool="dashboard",arguments={}))

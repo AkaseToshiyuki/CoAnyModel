@@ -771,6 +771,10 @@ def invoke(i,params):
 
 def serve():
     global STOPPING
+    # Hosts cache the HTML independently of dashboard results, even across
+    # restarts. Serve one complete, handshake-capable page for this process.
+    # Only the uncached tool response should carry needs_reload.
+    resource=panel.resource()
     try:
         for line in sys.stdin.buffer:
             try:
@@ -793,13 +797,11 @@ def serve():
             elif method=="resources/read":
                 uri=params.get("uri")
                 if not disabled() and isinstance(uri,str) and uri in panel.RESOURCE_URIS:
-                    resource=({**panel.RESOURCE,"text":'<meta charset="utf-8"><p>'+RELOAD+'</p>'}
-                              if outdated() else panel.resource())
                     reply(i,{"contents":[{**resource,"uri":uri}]})
                 else:
                     reply(i,error={"code":-32002,"message":"Unknown resource"})
             elif method=="tools/call":
-                if isinstance(params,dict) and params.get("name") in ("worker_wait","worker_analyze","worker_batch","coanymodel_direct"):
+                if isinstance(params,dict) and params.get("name") in ("worker_wait","worker_analyze","worker_batch","coanymodel_direct","coanymodel_setup"):
                     threading.Thread(target=invoke,args=(i,params),daemon=True).start()
                 else:
                     invoke(i,params)

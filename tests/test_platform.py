@@ -21,6 +21,59 @@ class PlatformTests(unittest.TestCase):
     def test_ui_races(self):
         subprocess.run([shutil.which("node"),str(ROOT/"tests/test_ui.cjs")],check=True,timeout=15)
 
+    def test_card_survives_upgrade(self):
+        # A host may reuse an old process after replacing the plugin files.
+        # The HTML must still initialize, but stale writes must stay blocked.
+        import io
+        from unittest.mock import patch
+        uri=server.panel.URI
+        calls=[("resources/read",{"uri":uri}),
+               ("resources/read",{"uri":"ui://coanymodel/console-v3.html"}),
+               ("tools/call",{"name":"dashboard"}),
+               ("tools/call",{"name":"coanymodel_save","arguments":{"language":"en"}})]
+        stream=io.BytesIO(b"".join((json.dumps(dict(id=i,method=m,params=p))+"\n").encode()
+                                    for i,(m,p) in enumerate(calls)))
+        expected=server.panel.resource()["text"]
+        with patch.object(server,"STOPPING",False), patch.object(server,"disabled",return_value=False), \
+             patch.object(server,"outdated",return_value=True), patch.object(server,"reply") as reply, \
+             patch.object(sys,"stdin",buffer=stream):
+            server.serve()
+        results=[call.args[1] for call in reply.call_args_list]
+        for result in results[:2]:
+            self.assertEqual(result["contents"][0]["text"],expected)
+        self.assertIn("ui/notifications/initialized",expected)
+        self.assertTrue(results[2]["structuredContent"]["needs_reload"])
+        self.assertTrue(results[3]["isError"])
+
+    def test_editor_wait_does_not_block_card(self):
+        import threading
+        from unittest.mock import patch
+        opened=threading.Event()
+        release=threading.Event()
+        finished=threading.Event()
+        def launch():
+            opened.set()
+            release.wait(5)
+            return "unconfirmed"
+        def requests():
+            yield b'{"id":1,"method":"tools/call","params":{"name":"coanymodel_setup"}}'
+            self.assertTrue(opened.wait(3))
+            yield b'{"id":2,"method":"tools/call","params":{"name":"dashboard"}}'
+        def reply(i,result):
+            if i==1:
+                finished.set()
+            else:
+                self.assertFalse(finished.is_set())
+                self.assertIn("structuredContent",result)
+        with patch.object(server,"STOPPING",False), patch.object(server,"disabled",return_value=False), \
+             patch.object(server.panel,"launch_editor",launch), patch.object(server,"reply",reply), \
+             patch("console_local.action",return_value={"models":[]}), patch.object(sys,"stdin",buffer=requests()):
+            try:
+                server.serve()
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(3))
+
     def test_storage(self):
         with tempfile.TemporaryDirectory() as tmp:
             secret=Path(tmp)/"keys"/"mock"

@@ -16,7 +16,7 @@ window.addEventListener('message',e=>{
   if(m.method==='ui/resource-teardown'){send({id:m.id,result:{}});return}
   if(m.method==='ui/notifications/tool-result'){
     const result=m.params?.structuredContent;
-    if(result?.stages && result.policy && Array.isArray(result.models))supplyInitial(result);
+    if(result?.needs_reload || (result?.stages && result.policy && Array.isArray(result.models)))supplyInitial(result);
     return;
   }
   if(m.method)return;
@@ -26,17 +26,24 @@ window.addEventListener('message',e=>{
 });
 const ready=request('ui/initialize',{appInfo:{name:'CoAnyModel',version:'0.3.10'},appCapabilities:{},protocolVersion:'2026-01-26'})
   .then(()=>send({method:'ui/notifications/initialized',params:{}}));
+function checkVersion(result){
+  if(!result?.needs_reload)return;
+  const message='CoAnyModel 已更新，请重启 Codex。Restart Codex to load the update.';
+  say(message,true);
+  throw Error(message);
+}
 async function post(op,extra={}){
   await ready;
   if(op==='read' && firstLoad){
     firstLoad=false;
     const snapshot=await Promise.race([initialData,new Promise(resolve=>setTimeout(()=>resolve(null),750))]);
-    if(snapshot)return snapshot;
+    // A cached restart notice may outlive the process that sent it.
+    if(snapshot&&!snapshot.needs_reload)return snapshot;
   }
   const name={direct:'coanymodel_direct',draft:'coanymodel_draft',read:'dashboard',preview:'coanymodel_preview',policy:'coanymodel_save',language:'coanymodel_save',open:'coanymodel_setup'}[op];
   const args=['language','direct','draft'].includes(op)?extra:(op==='preview'||op==='policy')?{revision:data.revision,...extra}:{};
   const r=await request('tools/call',{name,arguments:args});
-  if(r.structuredContent?.needs_reload){say('CoAnyModel 已更新，请重启 Codex。',true);throw Error('CoAnyModel 已更新，请重启 Codex。')}
+  checkVersion(r.structuredContent);
   if(r.isError)throw Error(r.content?.[0]?.text||'本次操作未完成');
   if(op==='open')return r.structuredContent||{state:'unconfirmed'};
   if(!r.structuredContent)throw Error('未收到设置，请刷新或在本机控制台打开');

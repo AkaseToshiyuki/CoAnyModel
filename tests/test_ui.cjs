@@ -24,6 +24,26 @@ function view(){
           document:{querySelectorAll:()=>[]},clearTimeout,setTimeout};
 }
 
+async function testCard(){
+  const env=view(),sent=[],events={};
+  const parent={postMessage:m=>sent.push(m)};
+  env.window={parent,addEventListener:(k,f)=>events[k]=f};
+  const receive=data=>events.message({source:parent,data:{jsonrpc:'2.0',...data}});
+  load('bridge.js',env);
+  const read=env.post('read');
+  const init=sent.shift();
+  assert.equal(init.method,'ui/initialize');
+  receive({id:init.id,result:{}});
+  receive({method:'ui/notifications/tool-result',params:{structuredContent:{needs_reload:true}}});
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(sent.shift().method,'ui/notifications/initialized');
+  const refresh=sent.shift();
+  assert.equal(refresh.params.name,'dashboard');
+  receive({id:refresh.id,result:{structuredContent:{models:[]}}});
+  assert.deepEqual((await read).models,[]);
+  assert.equal(sent.length,0);
+}
+
 async function testMerge(){
   const env=view();
   const initial={models:[],policy:{parallel:4,threshold:4000},routes:{}};
@@ -101,4 +121,4 @@ async function testStandalone(){
   $('singleTask').onchange();
   assert.equal($('compose').value,'draft');
 }
-(async()=>{await testMerge();await testProtection();await testStandalone()})().catch(e=>{console.error(e);process.exitCode=1});
+(async()=>{await testCard();await testMerge();await testProtection();await testStandalone()})().catch(e=>{console.error(e);process.exitCode=1});
